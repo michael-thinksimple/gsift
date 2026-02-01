@@ -43,9 +43,10 @@ AI agents can find relevant files in Google Drive with semantic search, respecti
 ## Constraints
 
 - **Tech stack**: Python preferred (familiar), open to alternatives if justified
-- **Storage**: Local only — SQLite for metadata, ChromaDB for vectors
+- **Storage**: Local only for v1 — SQLite for metadata, ChromaDB for vectors
 - **Auth**: Service account for indexing, OAuth for search (user identity)
 - **Output**: JSON format for LLM consumption
+- **Architecture**: Hostable design — core logic as library, CLI as thin wrapper. Enables future API server without refactoring.
 
 ## Key Decisions
 
@@ -55,6 +56,7 @@ AI agents can find relevant files in Google Drive with semantic search, respecti
 | Summaries instead of full content embeddings | More manageable, captures essence without chunking complexity | — Pending |
 | OAuth for search identity | User authenticates as themselves, permissions filtered naturally | — Pending |
 | JSON output for CLI | Designed for LLM/agent consumption, not human-first | — Pending |
+| Hostable architecture | Design core as library from start; enables future API server without refactoring | — Pending |
 
 ---
 *Last updated: 2026-02-01 after initialization*

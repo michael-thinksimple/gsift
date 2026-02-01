@@ -1,0 +1,166 @@
+# Requirements: sift
+
+**Defined:** 2026-02-01
+**Core Value:** AI agents can find relevant files in Google Drive with semantic search, respecting the authenticated user's permissions.
+
+## v1 Requirements
+
+Requirements for initial release. Each maps to roadmap phases.
+
+### Indexing
+
+- [ ] **INDEX-01**: Service account can crawl specified Drive paths recursively
+- [ ] **INDEX-02**: Capture file metadata (name, mimeType, modifiedTime, createdTime, size, parents, webViewLink)
+- [ ] **INDEX-03**: Capture permissions for each file (who has access, with what role)
+- [ ] **INDEX-04**: Support both My Drive and Shared Drives
+- [ ] **INDEX-05**: Incremental sync via Changes API (only re-process changed files)
+- [ ] **INDEX-06**: Store metadata and permissions in SQLite
+
+### Content Extraction
+
+- [ ] **CONT-01**: Extract content from Google Docs (export as text)
+- [ ] **CONT-02**: Extract content from Google Sheets (export as CSV/text)
+- [ ] **CONT-03**: Extract content from Google Slides (export as text)
+- [ ] **CONT-04**: Extract content from PDF files
+- [ ] **CONT-05**: Extract content from DOCX files
+- [ ] **CONT-06**: Generate descriptions for images via vision model
+- [ ] **CONT-07**: Generate descriptions for videos (transcription/vision)
+
+### Processing
+
+- [ ] **PROC-01**: Generate LLM summaries for each file's content
+- [ ] **PROC-02**: Create embeddings from combined path + name + summary
+- [ ] **PROC-03**: Store embeddings in ChromaDB with file references
+- [ ] **PROC-04**: Track processing state (pending, processed, failed)
+
+### Search
+
+- [ ] **SRCH-01**: Semantic search over path/name/summary embeddings
+- [ ] **SRCH-02**: Filter results by authenticated user's permissions
+- [ ] **SRCH-03**: Support folder-scoped search (within specific paths)
+- [ ] **SRCH-04**: Return relevance scores with results
+
+### Authentication
+
+- [ ] **AUTH-01**: Service account authentication for indexing operations
+- [ ] **AUTH-02**: OAuth CLI flow for user authentication (search operations)
+- [ ] **AUTH-03**: Determine user identity from OAuth token for permission filtering
+
+### Output
+
+- [ ] **OUT-01**: JSON output format for all commands
+- [ ] **OUT-02**: Include full metadata in search results (ID, name, path, mimeType, dates, size)
+- [ ] **OUT-03**: Include summaries in search results
+- [ ] **OUT-04**: Include webViewLink and download URL in results
+- [ ] **OUT-05**: Support pagination (limit/offset or cursor-based)
+
+### CLI
+
+- [ ] **CLI-01**: `sift index <paths>` — crawl specified Drive paths
+- [ ] **CLI-02**: `sift process` — generate summaries and embeddings
+- [ ] **CLI-03**: `sift search <query>` — semantic search with permission filtering
+- [ ] **CLI-04**: `sift status` — show index state and statistics
+- [ ] **CLI-05**: `sift auth` — manage OAuth authentication
+- [ ] **CLI-06**: Proper exit codes (0 success, non-zero failure)
+- [ ] **CLI-07**: Structured error messages in stderr
+
+### Architecture
+
+- [ ] **ARCH-01**: Core logic implemented as a Python library (not embedded in CLI)
+- [ ] **ARCH-02**: CLI is a thin wrapper that calls the library
+- [ ] **ARCH-03**: Storage layer abstracted (interface for SQLite/ChromaDB, swappable)
+- [ ] **ARCH-04**: Search/filter logic separated from transport (enables future API)
+
+## v2 Requirements
+
+Deferred to future release. Tracked but not in current roadmap.
+
+### Enhanced Search
+
+- **SRCH-05**: Hybrid search (BM25 keyword + semantic combined)
+- **SRCH-06**: Cross-encoder reranking for precision
+- **SRCH-07**: Query suggestions/autocomplete
+
+### Additional Formats
+
+- **CONT-08**: Excel (.xlsx) content extraction
+- **CONT-09**: PowerPoint (.pptx) content extraction
+- **CONT-10**: Plain text and markdown files
+
+### Operations
+
+- **OPS-01**: Scheduled sync (cron-style)
+- **OPS-02**: Index health monitoring
+- **OPS-03**: Embedding model migration tooling
+
+## Out of Scope
+
+Explicitly excluded. Documented to prevent scope creep.
+
+| Feature | Reason |
+|---------|--------|
+| Real-time sync | Complexity vs value; Changes API has inherent latency anyway. Use scheduled incremental sync. |
+| Interactive TUI mode | Target is AI agents, not humans. JSON output is the interface. |
+| Built-in RAG/chat interface | This is a search tool; caller handles RAG conversation. |
+| PDF OCR for scanned documents | Slow, error-prone, expensive. Recommend Google's built-in OCR as preprocessing. |
+| Custom embedding model selection | Pick one good default; don't fragment testing/compatibility. |
+| Multi-account in single index | Permission model becomes impossible. One index per service account scope. |
+| File content caching/storage | Storage explosion, staleness, security. Index metadata + embeddings only. |
+| Web UI dashboard | Scope creep, maintenance burden. CLI-only for v1. |
+| Complex ACL simulation | Drive ACLs are complex. Store snapshots; filter at query time. |
+
+## Traceability
+
+Which phases cover which requirements. Updated during roadmap creation.
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| INDEX-01 | TBD | Pending |
+| INDEX-02 | TBD | Pending |
+| INDEX-03 | TBD | Pending |
+| INDEX-04 | TBD | Pending |
+| INDEX-05 | TBD | Pending |
+| INDEX-06 | TBD | Pending |
+| CONT-01 | TBD | Pending |
+| CONT-02 | TBD | Pending |
+| CONT-03 | TBD | Pending |
+| CONT-04 | TBD | Pending |
+| CONT-05 | TBD | Pending |
+| CONT-06 | TBD | Pending |
+| CONT-07 | TBD | Pending |
+| PROC-01 | TBD | Pending |
+| PROC-02 | TBD | Pending |
+| PROC-03 | TBD | Pending |
+| PROC-04 | TBD | Pending |
+| SRCH-01 | TBD | Pending |
+| SRCH-02 | TBD | Pending |
+| SRCH-03 | TBD | Pending |
+| SRCH-04 | TBD | Pending |
+| AUTH-01 | TBD | Pending |
+| AUTH-02 | TBD | Pending |
+| AUTH-03 | TBD | Pending |
+| OUT-01 | TBD | Pending |
+| OUT-02 | TBD | Pending |
+| OUT-03 | TBD | Pending |
+| OUT-04 | TBD | Pending |
+| OUT-05 | TBD | Pending |
+| CLI-01 | TBD | Pending |
+| CLI-02 | TBD | Pending |
+| CLI-03 | TBD | Pending |
+| CLI-04 | TBD | Pending |
+| CLI-05 | TBD | Pending |
+| CLI-06 | TBD | Pending |
+| CLI-07 | TBD | Pending |
+| ARCH-01 | TBD | Pending |
+| ARCH-02 | TBD | Pending |
+| ARCH-03 | TBD | Pending |
+| ARCH-04 | TBD | Pending |
+
+**Coverage:**
+- v1 requirements: 37 total
+- Mapped to phases: 0
+- Unmapped: 33 ⚠️
+
+---
+*Requirements defined: 2026-02-01*
+*Last updated: 2026-02-01 after initial definition*

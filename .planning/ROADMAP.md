@@ -1,0 +1,174 @@
+# Roadmap: sift
+
+## Overview
+
+Sift is built in two macro-phases: indexing (service account crawls metadata and content, generates embeddings) and search (OAuth user queries with permission filtering). The roadmap follows this dependency chain: foundation and architecture first, then Drive API integration for metadata crawling, content extraction pipeline, embedding generation, OAuth-based search with permission filtering, CLI polish, LLM summarization, and finally incremental sync. Each phase delivers a verifiable capability that builds toward the core value: AI agents finding relevant Drive files with semantic search, respecting user permissions.
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+Decimal phases appear between their surrounding integers in numeric order.
+
+- [ ] **Phase 1: Foundation** - Project structure, storage abstractions, core architecture
+- [ ] **Phase 2: Drive Crawler** - Service account auth, metadata crawling, permission capture
+- [ ] **Phase 3: Content Extraction** - Text extraction from Google Docs, PDF, DOCX
+- [ ] **Phase 4: Embeddings** - Vector generation and ChromaDB storage
+- [ ] **Phase 5: Search Core** - OAuth auth, semantic search, permission filtering
+- [ ] **Phase 6: CLI & Output** - Full CLI commands, JSON output, pagination
+- [ ] **Phase 7: Media Processing** - Image descriptions, video transcription, LLM summaries
+- [ ] **Phase 8: Incremental Sync** - Changes API integration, delta updates
+
+## Phase Details
+
+### Phase 1: Foundation
+**Goal**: Establish project structure with hostable architecture (library + thin CLI) and storage abstractions
+**Depends on**: Nothing (first phase)
+**Requirements**: ARCH-01, ARCH-02, ARCH-03, ARCH-04, CLI-06, CLI-07
+**Success Criteria** (what must be TRUE):
+  1. Python package structure exists with src/sift layout matching architecture spec
+  2. Storage interfaces defined (abstract base classes for metadata and vector stores)
+  3. SQLite implementation of metadata storage interface exists
+  4. ChromaDB implementation of vector storage interface exists
+  5. CLI entry point returns proper exit codes (0 success, non-zero failure)
+**Plans**: TBD
+
+Plans:
+- [ ] 01-01: Project scaffolding and package structure
+- [ ] 01-02: Storage layer interfaces and implementations
+
+### Phase 2: Drive Crawler
+**Goal**: Service account can crawl Drive paths and capture file metadata with permissions into SQLite
+**Depends on**: Phase 1
+**Requirements**: INDEX-01, INDEX-02, INDEX-03, INDEX-04, INDEX-06, AUTH-01
+**Success Criteria** (what must be TRUE):
+  1. Service account authenticates successfully with Drive API
+  2. Crawler recursively traverses specified Drive paths
+  3. File metadata stored in SQLite (name, mimeType, modifiedTime, createdTime, size, parents, webViewLink)
+  4. Permissions captured for each file (who has access, with what role)
+  5. Both My Drive and Shared Drives supported
+**Plans**: TBD
+
+Plans:
+- [ ] 02-01: Service account authentication
+- [ ] 02-02: Drive API crawler with pagination
+- [ ] 02-03: Permission extraction and storage
+
+### Phase 3: Content Extraction
+**Goal**: Extract text content from common document formats for embedding
+**Depends on**: Phase 2
+**Requirements**: CONT-01, CONT-02, CONT-03, CONT-04, CONT-05
+**Success Criteria** (what must be TRUE):
+  1. Google Docs export as text and content captured
+  2. Google Sheets export as CSV/text and content captured
+  3. Google Slides export as text and content captured
+  4. PDF files have text content extracted
+  5. DOCX files have text content extracted
+**Plans**: TBD
+
+Plans:
+- [ ] 03-01: Google Workspace format extractors (Docs, Sheets, Slides)
+- [ ] 03-02: Binary format extractors (PDF, DOCX)
+
+### Phase 4: Embeddings
+**Goal**: Generate embeddings from extracted content and store in ChromaDB
+**Depends on**: Phase 3
+**Requirements**: PROC-02, PROC-03, PROC-04
+**Success Criteria** (what must be TRUE):
+  1. Embeddings generated from combined path + name + content
+  2. Embeddings stored in ChromaDB with file references
+  3. Processing state tracked (pending, processed, failed)
+  4. Batch processing works with progress tracking
+**Plans**: TBD
+
+Plans:
+- [ ] 04-01: Embedding generation pipeline
+- [ ] 04-02: ChromaDB integration with processing state
+
+### Phase 5: Search Core
+**Goal**: OAuth-authenticated users can perform semantic search with permission filtering
+**Depends on**: Phase 4
+**Requirements**: AUTH-02, AUTH-03, SRCH-01, SRCH-02, SRCH-03, SRCH-04
+**Success Criteria** (what must be TRUE):
+  1. OAuth CLI flow authenticates user via browser
+  2. User identity extracted from OAuth token for permission filtering
+  3. Semantic search returns relevant files from ChromaDB
+  4. Results filtered to only files user has permission to access
+  5. Folder-scoped search works (within specific paths)
+  6. Relevance scores included with results
+**Plans**: TBD
+
+Plans:
+- [ ] 05-01: OAuth CLI authentication flow
+- [ ] 05-02: Permission filtering logic
+- [ ] 05-03: Semantic search with scoring
+
+### Phase 6: CLI & Output
+**Goal**: Complete CLI interface with JSON output for LLM/agent consumption
+**Depends on**: Phase 5
+**Requirements**: CLI-01, CLI-02, CLI-03, CLI-04, CLI-05, OUT-01, OUT-02, OUT-03, OUT-04, OUT-05
+**Success Criteria** (what must be TRUE):
+  1. `sift index <paths>` command crawls specified Drive paths
+  2. `sift process` command generates embeddings for pending files
+  3. `sift search <query>` command returns permission-filtered results
+  4. `sift status` command shows index state and statistics
+  5. `sift auth` command manages OAuth authentication
+  6. All commands output JSON with full metadata, summaries, and URLs
+  7. Pagination supported (limit/offset)
+**Plans**: TBD
+
+Plans:
+- [ ] 06-01: CLI command implementations
+- [ ] 06-02: JSON output formatting and pagination
+
+### Phase 7: Media Processing
+**Goal**: Handle images and videos with vision models, generate LLM summaries for all content
+**Depends on**: Phase 4
+**Requirements**: CONT-06, CONT-07, PROC-01
+**Success Criteria** (what must be TRUE):
+  1. Images have LLM-generated descriptions
+  2. Videos have transcription or vision-based descriptions
+  3. All files have LLM summaries generated from content
+  4. Summaries used in embedding generation (path + name + summary)
+**Plans**: TBD
+
+Plans:
+- [ ] 07-01: LLM summarization pipeline
+- [ ] 07-02: Image and video processing with vision models
+
+### Phase 8: Incremental Sync
+**Goal**: Efficiently update index with only changed files via Changes API
+**Depends on**: Phase 6
+**Requirements**: INDEX-05
+**Success Criteria** (what must be TRUE):
+  1. Changes API integration detects modified files since last sync
+  2. Only changed files re-processed (not full re-index)
+  3. Deleted files removed from index
+  4. Change token persisted and used for subsequent syncs
+**Plans**: TBD
+
+Plans:
+- [ ] 08-01: Changes API integration
+- [ ] 08-02: Delta processing pipeline
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Foundation | 0/2 | Not started | - |
+| 2. Drive Crawler | 0/3 | Not started | - |
+| 3. Content Extraction | 0/2 | Not started | - |
+| 4. Embeddings | 0/2 | Not started | - |
+| 5. Search Core | 0/3 | Not started | - |
+| 6. CLI & Output | 0/2 | Not started | - |
+| 7. Media Processing | 0/2 | Not started | - |
+| 8. Incremental Sync | 0/2 | Not started | - |
+
+---
+*Roadmap created: 2026-02-01*
+*Total phases: 8 | Total plans: 18 | Requirements: 37/37 mapped*

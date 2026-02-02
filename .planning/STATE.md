@@ -10,28 +10,28 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 2 of 8 (Drive Crawler)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: In progress
-Last activity: 2026-02-02 - Completed 02-01-PLAN.md (Drive API Client)
+Last activity: 2026-02-02 - Completed 02-02-PLAN.md (BFS Crawler)
 
-Progress: [██░░░░░░░░] 18%
+Progress: [██░░░░░░░░] 22%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 3
-- Average duration: 3.7 min
-- Total execution time: 11 min
+- Total plans completed: 4
+- Average duration: 3.5 min
+- Total execution time: 14 min
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-foundation | 2 | 7 min | 3.5 min |
-| 02-drive-crawler | 1 | 4 min | 4 min |
+| 02-drive-crawler | 2 | 7 min | 3.5 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-01 (4 min), 01-02 (3 min), 02-01 (4 min)
+- Last 5 plans: 01-01 (4 min), 01-02 (3 min), 02-01 (4 min), 02-02 (3 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -54,6 +54,9 @@ Recent decisions affecting current work:
 | 02-01 | Drive read-only scope | Principle of least privilege for indexing |
 | 02-01 | 25+ char ID validation | Matches actual Google Drive ID format |
 | 02-01 | Field validator for paths | Ergonomic YAML config (strings or objects) |
+| 02-02 | BFS via deque | Natural folder-level checkpoint boundaries |
+| 02-02 | tenacity for retry | Industry-standard exponential backoff |
+| 02-02 | is_retryable_error predicate | Retry 429, 5xx, 403 userRateLimitExceeded |
 
 ### Pending Todos
 
@@ -66,5 +69,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-02
-Stopped at: Completed 02-01-PLAN.md
+Stopped at: Completed 02-02-PLAN.md
 Resume file: None

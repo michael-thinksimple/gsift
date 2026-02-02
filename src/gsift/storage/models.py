@@ -89,3 +89,38 @@ class ProcessingStatus(Base):
 
     # Relationship back to File
     file: Mapped["File"] = relationship(back_populates="status")
+
+
+class CrawlCheckpoint(Base):
+    """Track crawl progress for resume capability.
+
+    Uses composite primary key of (crawl_id, folder_id) to track
+    the state of each folder within a crawl session.
+    """
+
+    __tablename__ = "crawl_checkpoints"
+
+    # Unique identifier for this crawl session (UUID string)
+    crawl_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+
+    # Folder being crawled
+    folder_id: Mapped[str] = mapped_column(String(44), primary_key=True)
+
+    # Current state: pending, in_progress, completed, failed
+    state: Mapped[str] = mapped_column(String(16), default="pending")
+
+    # Pagination token for resume within folder (stored when interrupted mid-pagination)
+    page_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Progress tracking
+    files_processed: Mapped[int] = mapped_column(default=0)
+    started_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    # Error tracking
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(default=0)
+
+    # Path info for logging/debugging
+    folder_path: Mapped[str] = mapped_column(Text, default="/")
+    depth: Mapped[int] = mapped_column(default=0)

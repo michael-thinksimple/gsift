@@ -105,7 +105,7 @@ Plans:
 
 Plans:
 - [x] 05-01-PLAN.md — OAuth authentication module with token management and user identity extraction
-- [ ] 05-02-PLAN.md — Search engine core with query parsing, permission filtering, and relevance scoring
+- [x] 05-02-PLAN.md — Search engine core with query parsing, permission filtering, and relevance scoring
 - [ ] 05-03-PLAN.md — CLI integration for auth and search commands
 
 ### Phase 6: CLI & Output
@@ -166,7 +166,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
 | 3. Content Extraction | 3/3 | Complete | 2026-02-02 |
 | 4. Embeddings | 3/3 | Complete | 2026-02-02 |
-| 5. Search Core | 1/3 | In progress | - |
+| 5. Search Core | 2/3 | In progress | - |
 | 6. CLI & Output | 0/2 | Not started | - |
 | 7. Media Processing | 0/2 | Not started | - |
 | 8. Incremental Sync | 0/2 | Not started | - |

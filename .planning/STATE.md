@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 5 of 8 (Search Core)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: In progress
-Last activity: 2026-02-02 - Completed 05-01-PLAN.md (OAuth Authentication)
+Last activity: 2026-02-02 - Completed 05-02-PLAN.md (Search Engine Core)
 
-Progress: [██████░░░░] 55%
+Progress: [██████░░░░] 60%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 12
-- Average duration: 3.2 min
-- Total execution time: 38 min
+- Total plans completed: 13
+- Average duration: 3.1 min
+- Total execution time: 40 min
 
 **By Phase:**
 
@@ -31,10 +31,10 @@ Progress: [██████░░░░] 55%
 | 02-drive-crawler | 3 | 11 min | 3.7 min |
 | 03-content-extraction | 3 | 9 min | 3 min |
 | 04-embeddings | 3 | 10 min | 3.3 min |
-| 05-search-core | 1 | 1 min | 1 min |
+| 05-search-core | 2 | 3 min | 1.5 min |
 
 **Recent Trend:**
-- Last 5 plans: 03-03 (3 min), 04-01 (3 min), 04-02 (4 min), 04-03 (3 min), 05-01 (1 min)
+- Last 5 plans: 04-01 (3 min), 04-02 (4 min), 04-03 (3 min), 05-01 (1 min), 05-02 (2 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -81,6 +81,9 @@ Recent decisions affecting current work:
 | 05-01 | openid + userinfo.email scopes only | Use indexed permissions, not live API |
 | 05-01 | Profile-based OAuth token storage | Matches existing profile pattern |
 | 05-01 | oauth_client_secret in ProfileConfig | Same pattern as service_account |
+| 05-02 | Inline filter syntax with quoted values | Support spaces in folder names |
+| 05-02 | Case-insensitive email/domain matching | Standard practice for identity comparison |
+| 05-02 | Fetch 3x limit from ChromaDB | Account for permission filtering reducing results |
 
 ### Pending Todos
 
@@ -92,6 +95,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-02T19:50:13Z
-Stopped at: Completed 05-01-PLAN.md (OAuth Authentication)
+Last session: 2026-02-02T19:53:46Z
+Stopped at: Completed 05-02-PLAN.md (Search Engine Core)
 Resume file: None

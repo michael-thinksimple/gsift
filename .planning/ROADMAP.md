@@ -57,20 +57,22 @@ Plans:
 - [x] 02-03-PLAN.md — Permission extraction, metadata storage, and CLI index command
 
 ### Phase 3: Content Extraction
-**Goal**: Extract text content from common document formats for embedding
+**Goal**: Extract text content from common document formats and generate LLM summaries
 **Depends on**: Phase 2
-**Requirements**: CONT-01, CONT-02, CONT-03, CONT-04, CONT-05
+**Requirements**: CONT-01, CONT-02, CONT-03, CONT-04, CONT-05, PROC-01
 **Success Criteria** (what must be TRUE):
   1. Google Docs export as text and content captured
   2. Google Sheets export as CSV/text and content captured
   3. Google Slides export as text and content captured
   4. PDF files have text content extracted
   5. DOCX files have text content extracted
-**Plans**: TBD
+  6. LLM summaries generated for all extracted content
+**Plans**: 3 plans
 
 Plans:
-- [ ] 03-01: Google Workspace format extractors (Docs, Sheets, Slides)
-- [ ] 03-02: Binary format extractors (PDF, DOCX)
+- [ ] 03-01-PLAN.md — Dependencies, model extensions (summary column), extraction module structure
+- [ ] 03-02-PLAN.md — Google Workspace extractors (Docs, Sheets, Slides) and binary extractors (PDF, DOCX)
+- [ ] 03-03-PLAN.md — LLM summarizer with LiteLLM and gsift process CLI command
 
 ### Phase 4: Embeddings
 **Goal**: Generate embeddings from extracted content and store in ChromaDB
@@ -124,19 +126,18 @@ Plans:
 - [ ] 06-02: JSON output formatting and pagination
 
 ### Phase 7: Media Processing
-**Goal**: Handle images and videos with vision models, generate LLM summaries for all content
+**Goal**: Handle images and videos with vision models
 **Depends on**: Phase 4
-**Requirements**: CONT-06, CONT-07, PROC-01
+**Requirements**: CONT-06, CONT-07
 **Success Criteria** (what must be TRUE):
   1. Images have LLM-generated descriptions
   2. Videos have transcription or vision-based descriptions
-  3. All files have LLM summaries generated from content
-  4. Summaries used in embedding generation (path + name + summary)
+  3. Media descriptions used in embedding generation
 **Plans**: TBD
 
 Plans:
-- [ ] 07-01: LLM summarization pipeline
-- [ ] 07-02: Image and video processing with vision models
+- [ ] 07-01: Image processing with vision models
+- [ ] 07-02: Video transcription and description
 
 ### Phase 8: Incremental Sync
 **Goal**: Efficiently update index with only changed files via Changes API
@@ -162,7 +163,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 |-------|----------------|--------|-----------|
 | 1. Foundation | 2/2 | Complete | 2026-02-02 |
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
-| 3. Content Extraction | 0/2 | Not started | - |
+| 3. Content Extraction | 0/3 | Planned | - |
 | 4. Embeddings | 0/2 | Not started | - |
 | 5. Search Core | 0/3 | Not started | - |
 | 6. CLI & Output | 0/2 | Not started | - |
@@ -173,4 +174,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 *Roadmap created: 2026-02-01*
 *Phase 1 planned: 2026-02-02*
 *Phase 2 planned: 2026-02-02*
-*Total phases: 8 | Total plans: 18 | Requirements: 37/37 mapped*
+*Phase 3 planned: 2026-02-02*
+*Total phases: 8 | Total plans: 19 | Requirements: 37/37 mapped*

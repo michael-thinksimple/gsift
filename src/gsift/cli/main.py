@@ -9,6 +9,7 @@ This module provides the main Typer CLI application with:
 
 import json
 import sys
+from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -17,6 +18,27 @@ import typer
 from gsift import __version__
 from gsift.cli.errors import GsiftError, format_error, handle_exception
 from gsift.core import load_config
+
+
+@dataclass
+class HealthCheck:
+    """Result of a single health check."""
+    name: str
+    status: str  # "pass", "warn", "fail"
+    message: str
+    details: dict[str, Any] = dataclass_field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for JSON output."""
+        result = {
+            "name": self.name,
+            "status": self.status,
+            "message": self.message,
+        }
+        if self.details:
+            result["details"] = self.details
+        return result
+
 
 app = typer.Typer(
     name="gsift",
@@ -746,6 +768,268 @@ def status(ctx: typer.Context) -> None:
         error = GsiftError(code="STATUS_ERROR", message=f"Failed to get status: {e}")
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
+
+
+@app.command()
+def doctor(ctx: typer.Context) -> None:
+    """Check system health and configuration.
+
+    Validates that gsift is properly configured and can connect
+    to required services. Useful for troubleshooting issues.
+
+    Checks performed:
+    - Config file validity
+    - Service account file accessibility
+    - Drive API connectivity (if service account configured)
+    - OAuth token validity (if authenticated)
+    - Database integrity
+    - Vector store status
+
+    Examples:
+        gsift doctor
+        gsift doctor --json
+        gsift doctor --profile work
+    """
+    from gsift.core.config import get_config_file, ensure_data_dir
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+
+    checks: list[HealthCheck] = []
+
+    # Check 1: Config file
+    config_path = get_config_file()
+    if not config_path.exists():
+        checks.append(HealthCheck(
+            name="config_file",
+            status="warn",
+            message="Config file not found (using defaults)",
+            details={"path": str(config_path)},
+        ))
+    else:
+        try:
+            from gsift.core import load_config
+            load_config()
+            checks.append(HealthCheck(
+                name="config_file",
+                status="pass",
+                message="Config file valid",
+                details={"path": str(config_path)},
+            ))
+        except Exception as e:
+            checks.append(HealthCheck(
+                name="config_file",
+                status="fail",
+                message=f"Config file invalid: {e}",
+                details={"path": str(config_path), "error": str(e)},
+            ))
+
+    # Check 2: Profile exists
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        checks.append(HealthCheck(
+            name="profile",
+            status="fail",
+            message=f"Profile '{profile_name}' not found",
+            details={"available_profiles": list(config.profiles.keys())},
+        ))
+    else:
+        checks.append(HealthCheck(
+            name="profile",
+            status="pass",
+            message=f"Profile '{profile_name}' found",
+        ))
+
+    # Check 3: Service account (if profile exists)
+    if profile_config:
+        if not profile_config.service_account:
+            checks.append(HealthCheck(
+                name="service_account",
+                status="warn",
+                message="No service account configured",
+                details={"hint": "Service account required for indexing"},
+            ))
+        else:
+            sa_path = Path(profile_config.service_account)
+            if not sa_path.exists():
+                checks.append(HealthCheck(
+                    name="service_account",
+                    status="fail",
+                    message="Service account file not found",
+                    details={"path": str(sa_path)},
+                ))
+            else:
+                # Try to validate JSON structure
+                try:
+                    import json as json_module
+                    with open(sa_path) as f:
+                        sa_data = json_module.load(f)
+                    if "type" in sa_data and sa_data["type"] == "service_account":
+                        checks.append(HealthCheck(
+                            name="service_account",
+                            status="pass",
+                            message="Service account file valid",
+                            details={"path": str(sa_path)},
+                        ))
+                    else:
+                        checks.append(HealthCheck(
+                            name="service_account",
+                            status="fail",
+                            message="File is not a service account JSON",
+                            details={"path": str(sa_path)},
+                        ))
+                except Exception as e:
+                    checks.append(HealthCheck(
+                        name="service_account",
+                        status="fail",
+                        message=f"Cannot read service account: {e}",
+                        details={"path": str(sa_path)},
+                    ))
+
+    # Check 4: Drive API connectivity (if service account valid)
+    sa_check = next((c for c in checks if c.name == "service_account"), None)
+    if sa_check and sa_check.status == "pass" and profile_config:
+        try:
+            from gsift.core.drive import create_drive_service
+            drive = create_drive_service(profile_config.service_account)
+            # Light API call
+            drive.service.about().get(fields="user").execute()
+            checks.append(HealthCheck(
+                name="drive_api",
+                status="pass",
+                message="Drive API connection successful",
+            ))
+        except Exception as e:
+            checks.append(HealthCheck(
+                name="drive_api",
+                status="fail",
+                message=f"Drive API connection failed: {e}",
+                details={"error": str(e)},
+            ))
+
+    # Check 5: OAuth tokens
+    if profile_config:
+        try:
+            from gsift.auth import OAuthManager
+            client_secrets_path = None
+            if profile_config.oauth_client_secret:
+                client_secrets_path = Path(profile_config.oauth_client_secret)
+
+            oauth = OAuthManager(profile_name, client_secrets_path)
+            if oauth.is_authenticated:
+                identity = oauth.get_user_identity()
+                email = identity.get("email") if identity else "unknown"
+                checks.append(HealthCheck(
+                    name="oauth_token",
+                    status="pass",
+                    message=f"OAuth authenticated as {email}",
+                    details={"email": email},
+                ))
+            else:
+                checks.append(HealthCheck(
+                    name="oauth_token",
+                    status="warn",
+                    message="Not authenticated (run 'gsift auth login')",
+                    details={"hint": "OAuth required for search"},
+                ))
+        except Exception as e:
+            checks.append(HealthCheck(
+                name="oauth_token",
+                status="fail",
+                message=f"OAuth check failed: {e}",
+                details={"error": str(e)},
+            ))
+
+    # Check 6: Database
+    try:
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+        if not db_path.exists():
+            checks.append(HealthCheck(
+                name="database",
+                status="warn",
+                message="Database not found (run 'gsift index')",
+                details={"path": str(db_path)},
+            ))
+        else:
+            from gsift.storage.metadata import SQLiteMetadataStore
+            store = SQLiteMetadataStore(db_path)
+            stats = store.get_status_stats()
+            checks.append(HealthCheck(
+                name="database",
+                status="pass",
+                message=f"Database OK ({stats['files_indexed']} files)",
+                details={"path": str(db_path), "files": stats['files_indexed']},
+            ))
+    except Exception as e:
+        checks.append(HealthCheck(
+            name="database",
+            status="fail",
+            message=f"Database error: {e}",
+            details={"error": str(e)},
+        ))
+
+    # Check 7: Vector store
+    try:
+        data_dir = ensure_data_dir(profile_name)
+        chroma_path = data_dir / "chroma"
+        if not chroma_path.exists():
+            checks.append(HealthCheck(
+                name="vector_store",
+                status="warn",
+                message="Vector store not found (run 'gsift embed')",
+                details={"path": str(chroma_path)},
+            ))
+        else:
+            from gsift.storage.vectors import ChromaVectorStore
+            vs = ChromaVectorStore(data_dir)
+            vs.initialize()
+            count = vs.collection.count()
+            checks.append(HealthCheck(
+                name="vector_store",
+                status="pass",
+                message=f"Vector store OK ({count} vectors)",
+                details={"path": str(chroma_path), "vectors": count},
+            ))
+    except Exception as e:
+        checks.append(HealthCheck(
+            name="vector_store",
+            status="fail",
+            message=f"Vector store error: {e}",
+            details={"error": str(e)},
+        ))
+
+    # Calculate summary
+    pass_count = sum(1 for c in checks if c.status == "pass")
+    warn_count = sum(1 for c in checks if c.status == "warn")
+    fail_count = sum(1 for c in checks if c.status == "fail")
+    overall = "healthy" if fail_count == 0 else "unhealthy"
+
+    # Output
+    if json_output:
+        output = {
+            "status": overall,
+            "profile": profile_name,
+            "summary": {
+                "pass": pass_count,
+                "warn": warn_count,
+                "fail": fail_count,
+            },
+            "checks": [c.to_dict() for c in checks],
+        }
+        typer.echo(json.dumps(output, indent=2))
+    else:
+        typer.echo(f"Health Check (profile: {profile_name})\n")
+        for check in checks:
+            icon = {"pass": "[OK]", "warn": "[!]", "fail": "[X]"}[check.status]
+            typer.echo(f"  {icon} {check.name}: {check.message}")
+        typer.echo()
+        typer.echo(f"Summary: {pass_count} passed, {warn_count} warnings, {fail_count} failed")
+
+    # Exit code: 0 if healthy, 1 if any failures
+    raise typer.Exit(code=0 if fail_count == 0 else 1)
 
 
 @app.command()

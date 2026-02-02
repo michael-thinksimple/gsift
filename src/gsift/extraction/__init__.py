@@ -3,6 +3,7 @@
 Provides extractors for different file types:
 - WorkspaceExtractor: Google Docs, Sheets, Slides
 - BinaryExtractor: PDF, DOCX
+- Summarizer: LLM-based summarization via LiteLLM
 
 Alt-text handling:
 - Google Docs: Included inline by Drive Export API
@@ -22,6 +23,7 @@ from gsift.extraction.binary import (
     PDF_MIME,
     DOCX_MIME,
 )
+from gsift.extraction.summarizer import Summarizer
 
 # All supported MIME types
 SUPPORTED_MIME_TYPES = frozenset([
@@ -38,6 +40,7 @@ __all__ = [
     "Extractor",
     "WorkspaceExtractor",
     "BinaryExtractor",
+    "Summarizer",
     "SUPPORTED_MIME_TYPES",
     "GOOGLE_DOCS_MIME",
     "GOOGLE_SLIDES_MIME",

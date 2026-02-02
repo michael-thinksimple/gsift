@@ -79,6 +79,31 @@ def get_config_file() -> Path:
     return get_config_dir() / "config.yaml"
 
 
+class LLMConfig(BaseModel):
+    """LLM configuration for summarization."""
+
+    model: str = Field(
+        default="claude-sonnet-4-20250514",
+        description="LiteLLM model identifier",
+    )
+    max_tokens_short: int = Field(
+        default=100,
+        description="Max tokens for short docs (<1000 chars)",
+    )
+    max_tokens_medium: int = Field(
+        default=300,
+        description="Max tokens for medium docs (1000-10000 chars)",
+    )
+    max_tokens_long: int = Field(
+        default=500,
+        description="Max tokens for long docs (>10000 chars)",
+    )
+    temperature: float = Field(
+        default=0.3,
+        description="Lower temp for consistent summaries",
+    )
+
+
 class IndexPathConfig(BaseModel):
     """Configuration for a single Drive path to index."""
 
@@ -124,6 +149,10 @@ class ProfileConfig(BaseModel):
     index: IndexConfig = Field(
         default_factory=IndexConfig,
         description="Index command configuration",
+    )
+    llm: LLMConfig = Field(
+        default_factory=LLMConfig,
+        description="LLM configuration for summarization",
     )
 
 

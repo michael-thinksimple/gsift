@@ -75,19 +75,19 @@ Plans:
 - [x] 03-03-PLAN.md — LLM summarizer with LiteLLM and gsift process CLI command
 
 ### Phase 4: Embeddings
-**Goal**: Generate embeddings from extracted content and store in ChromaDB
+**Goal**: Generate embeddings from summarized content and store in ChromaDB for semantic search
 **Depends on**: Phase 3
 **Requirements**: PROC-02, PROC-03, PROC-04
 **Success Criteria** (what must be TRUE):
-  1. Embeddings generated from combined path + name + content
+  1. Embeddings generated from combined path + name + summary
   2. Embeddings stored in ChromaDB with file references
   3. Processing state tracked (pending, processed, failed)
   4. Batch processing works with progress tracking
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 04-01: Embedding generation pipeline
-- [ ] 04-02: ChromaDB integration with processing state
+- [ ] 04-01-PLAN.md — EmbeddingConfig, schema extensions, metadata query methods
+- [ ] 04-02-PLAN.md — EmbeddingService, CLI integration (process --embed, embed command)
 
 ### Phase 5: Search Core
 **Goal**: OAuth-authenticated users can perform semantic search with permission filtering
@@ -164,7 +164,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 1. Foundation | 2/2 | Complete | 2026-02-02 |
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
 | 3. Content Extraction | 3/3 | Complete | 2026-02-02 |
-| 4. Embeddings | 0/2 | Not started | - |
+| 4. Embeddings | 0/2 | Planned | - |
 | 5. Search Core | 0/3 | Not started | - |
 | 6. CLI & Output | 0/2 | Not started | - |
 | 7. Media Processing | 0/2 | Not started | - |
@@ -175,4 +175,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 *Phase 1 planned: 2026-02-02*
 *Phase 2 planned: 2026-02-02*
 *Phase 3 planned: 2026-02-02*
+*Phase 4 planned: 2026-02-02*
 *Total phases: 8 | Total plans: 19 | Requirements: 37/37 mapped*

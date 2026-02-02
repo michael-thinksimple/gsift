@@ -70,7 +70,7 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 03-01-PLAN.md — Dependencies, model extensions (summary column), extraction module structure
+- [x] 03-01-PLAN.md — Dependencies, model extensions (summary column), extraction module structure
 - [ ] 03-02-PLAN.md — Google Workspace extractors (Docs, Sheets, Slides) and binary extractors (PDF, DOCX)
 - [ ] 03-03-PLAN.md — LLM summarizer with LiteLLM and gsift process CLI command
 
@@ -163,7 +163,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 |-------|----------------|--------|-----------|
 | 1. Foundation | 2/2 | Complete | 2026-02-02 |
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
-| 3. Content Extraction | 0/3 | Planned | - |
+| 3. Content Extraction | 1/3 | In progress | - |
 | 4. Embeddings | 0/2 | Not started | - |
 | 5. Search Core | 0/3 | Not started | - |
 | 6. CLI & Output | 0/2 | Not started | - |

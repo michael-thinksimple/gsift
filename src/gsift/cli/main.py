@@ -668,6 +668,87 @@ def embed(
 
 
 @app.command()
+def status(ctx: typer.Context) -> None:
+    """Show index status and statistics.
+
+    Displays counts of files at each processing stage and timestamps
+    for the most recent crawl and processing activities.
+
+    Examples:
+        gsift status
+        gsift status --json
+        gsift status --profile work
+    """
+    from gsift.core.config import ensure_data_dir
+    from gsift.storage.metadata import SQLiteMetadataStore
+    from gsift.storage.vectors import ChromaVectorStore
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+
+    try:
+        # Set up storage
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+
+        # Check if database exists
+        if not db_path.exists():
+            if json_output:
+                typer.echo(json.dumps({
+                    "status": "empty",
+                    "message": "No index found. Run 'gsift index' first.",
+                    "profile": profile_name,
+                }))
+            else:
+                typer.echo("No index found. Run 'gsift index' first.")
+            raise typer.Exit(code=0)
+
+        metadata_store = SQLiteMetadataStore(db_path)
+        stats = metadata_store.get_status_stats()
+
+        # Get vector count
+        vector_count = 0
+        try:
+            vector_store = ChromaVectorStore(data_dir)
+            vector_store.initialize()
+            vector_count = vector_store.collection.count()
+        except Exception:
+            pass  # Vector store may not exist yet
+
+        if json_output:
+            output = {
+                "status": "success",
+                "profile": profile_name,
+                **stats,
+                "vectors_stored": vector_count,
+            }
+            typer.echo(json.dumps(output, indent=2))
+        else:
+            typer.echo(f"Index Status (profile: {profile_name})\n")
+            typer.echo(f"  Files indexed:    {stats['files_indexed']}")
+            typer.echo(f"  Files extracted:  {stats['files_extracted']}")
+            typer.echo(f"  Files summarized: {stats['files_summarized']}")
+            typer.echo(f"  Files embedded:   {stats['files_embedded']}")
+            typer.echo(f"  Files failed:     {stats['files_failed']}")
+            typer.echo(f"  Vectors stored:   {vector_count}")
+            typer.echo()
+            if stats['last_crawl_time']:
+                typer.echo(f"  Last crawl:   {stats['last_crawl_time']}")
+            if stats['last_process_time']:
+                typer.echo(f"  Last process: {stats['last_process_time']}")
+
+        raise typer.Exit(code=0)
+
+    except typer.Exit:
+        raise
+    except Exception as e:
+        error = GsiftError(code="STATUS_ERROR", message=f"Failed to get status: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def search(
     ctx: typer.Context,
     query: str = typer.Argument(..., help="Search query (natural language)"),

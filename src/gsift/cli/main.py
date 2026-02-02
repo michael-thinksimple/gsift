@@ -667,6 +667,168 @@ def embed(
         raise typer.Exit(code=1)
 
 
+@app.command()
+def search(
+    ctx: typer.Context,
+    query: str = typer.Argument(..., help="Search query (natural language)"),
+    limit: int = typer.Option(
+        10, "--limit", "-n", help="Maximum results to return"
+    ),
+    folder: Optional[str] = typer.Option(
+        None, "--folder", "-f", help="Limit search to folder path"
+    ),
+    include_summary: bool = typer.Option(
+        False, "--include-summary", "-s", help="Include summaries in output"
+    ),
+    type_filter: Optional[str] = typer.Option(
+        None, "--type", "-t", help="Filter by type (doc, sheet, pdf, etc.)"
+    ),
+) -> None:
+    """Search indexed files using semantic similarity.
+
+    Requires authentication via 'gsift auth login' first.
+    Results are filtered to files you have permission to access.
+
+    Examples:
+        gsift search "budget reports"
+        gsift search "Q4 revenue" --folder "/Finance"
+        gsift search "meeting notes" --type doc --limit 5
+        gsift search "type:pdf contracts" --include-summary
+    """
+    import logging
+
+    from gsift.auth import OAuthManager
+    from gsift.core.config import ensure_data_dir
+    from gsift.embedding import EmbeddingService
+    from gsift.search import Searcher
+    from gsift.storage.metadata import SQLiteMetadataStore
+    from gsift.storage.vectors import ChromaVectorStore
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    verbose = cli_ctx.get("verbose", False)
+    json_output = cli_ctx.get("json_output", False)
+
+    if verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Check authentication
+    client_secrets_path = None
+    if profile_config.oauth_client_secret:
+        client_secrets_path = Path(profile_config.oauth_client_secret)
+
+    oauth = OAuthManager(profile_name, client_secrets_path)
+
+    if not oauth.is_authenticated:
+        error = GsiftError(
+            code="AUTH_REQUIRED",
+            message="Authentication required for search",
+            details={"hint": "Run 'gsift auth login' first"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    user_email = oauth.get_user_email()
+    if not user_email:
+        error = GsiftError(
+            code="AUTH_ERROR",
+            message="Could not determine user email from credentials",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        # Set up services
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+
+        metadata_store = SQLiteMetadataStore(db_path)
+        vector_store = ChromaVectorStore(data_dir)
+        vector_store.initialize()
+
+        embedding_service = EmbeddingService(profile_config.embedding)
+
+        # Create searcher
+        searcher = Searcher(
+            embedding_service=embedding_service,
+            vector_store=vector_store,
+            metadata_store=metadata_store,
+        )
+
+        # Build filters from CLI options
+        filters: dict[str, str] = {}
+        if type_filter:
+            filters["type"] = type_filter
+
+        # Execute search
+        results = searcher.search(
+            query=query,
+            user_email=user_email,
+            limit=limit,
+            folder=folder,
+            include_summary=include_summary,
+            filters=filters if filters else None,
+        )
+
+        # Output results
+        if json_output:
+            output = {
+                "query": query,
+                "user": user_email,
+                "count": len(results),
+                "results": [
+                    {
+                        "file_id": r.file_id,
+                        "name": r.name,
+                        "path": r.path,
+                        "mime_type": r.mime_type,
+                        "web_view_link": r.web_view_link,
+                        "score": round(r.score, 4),
+                        **({"summary": r.summary} if r.summary else {}),
+                    }
+                    for r in results
+                ],
+            }
+            typer.echo(json.dumps(output, indent=2))
+        else:
+            if not results:
+                typer.echo("No results found.")
+            else:
+                typer.echo(f"Found {len(results)} result(s):\n")
+                for i, r in enumerate(results, 1):
+                    typer.echo(f"{i}. {r.name}")
+                    typer.echo(f"   Path: {r.path}")
+                    typer.echo(f"   Score: {r.score:.2f}")
+                    if r.web_view_link:
+                        typer.echo(f"   Link: {r.web_view_link}")
+                    if r.summary:
+                        # Truncate long summaries for display
+                        summary = r.summary[:200] + "..." if len(r.summary) > 200 else r.summary
+                        typer.echo(f"   Summary: {summary}")
+                    typer.echo()
+
+        raise typer.Exit(code=0)
+
+    except Exception as e:
+        error = GsiftError(code="SEARCH_ERROR", message=f"Search failed: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 @auth_app.callback(invoke_without_command=True)
 def auth_status(ctx: typer.Context) -> None:
     """Show current authentication status.

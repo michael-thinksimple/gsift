@@ -49,12 +49,12 @@ Plans:
   3. File metadata stored in SQLite (name, mimeType, modifiedTime, createdTime, size, parents, webViewLink)
   4. Permissions captured for each file (who has access, with what role)
   5. Both My Drive and Shared Drives supported
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 02-01: Service account authentication
-- [ ] 02-02: Drive API crawler with pagination
-- [ ] 02-03: Permission extraction and storage
+- [ ] 02-01-PLAN.md — Service account auth, Drive API wrapper, config extension for index paths
+- [ ] 02-02-PLAN.md — BFS crawler with pagination, rate limiting, and checkpoint/resume
+- [ ] 02-03-PLAN.md — Permission extraction, metadata storage, and CLI index command
 
 ### Phase 3: Content Extraction
 **Goal**: Extract text content from common document formats for embedding
@@ -161,7 +161,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation | 2/2 | Complete | 2026-02-02 |
-| 2. Drive Crawler | 0/3 | Not started | - |
+| 2. Drive Crawler | 0/3 | Planned | - |
 | 3. Content Extraction | 0/2 | Not started | - |
 | 4. Embeddings | 0/2 | Not started | - |
 | 5. Search Core | 0/3 | Not started | - |
@@ -172,4 +172,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 ---
 *Roadmap created: 2026-02-01*
 *Phase 1 planned: 2026-02-02*
+*Phase 2 planned: 2026-02-02*
 *Total phases: 8 | Total plans: 18 | Requirements: 37/37 mapped*

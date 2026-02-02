@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 5 of 8 (Search Core)
-Plan: 0 of 3 in current phase
-Status: Planning needed
-Last activity: 2026-02-02 - Completed Phase 4 (Embeddings) with gap closure
+Plan: 1 of 3 in current phase
+Status: In progress
+Last activity: 2026-02-02 - Completed 05-01-PLAN.md (OAuth Authentication)
 
-Progress: [█████░░░░░] 50%
+Progress: [██████░░░░] 55%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 11
-- Average duration: 3.4 min
-- Total execution time: 37 min
+- Total plans completed: 12
+- Average duration: 3.2 min
+- Total execution time: 38 min
 
 **By Phase:**
 
@@ -31,9 +31,10 @@ Progress: [█████░░░░░] 50%
 | 02-drive-crawler | 3 | 11 min | 3.7 min |
 | 03-content-extraction | 3 | 9 min | 3 min |
 | 04-embeddings | 3 | 10 min | 3.3 min |
+| 05-search-core | 1 | 1 min | 1 min |
 
 **Recent Trend:**
-- Last 5 plans: 03-02 (3 min), 03-03 (3 min), 04-01 (3 min), 04-02 (4 min), 04-03 (3 min)
+- Last 5 plans: 03-03 (3 min), 04-01 (3 min), 04-02 (4 min), 04-03 (3 min), 05-01 (1 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -77,6 +78,9 @@ Recent decisions affecting current work:
 | 04-02 | Dimension validation before embedding | Prevents cryptic ChromaDB errors on model change |
 | 04-02 | Lazy model loading | Defer ~90MB download until first use |
 | 04-03 | File.processing_status relationship name | Matches CLI usage pattern |
+| 05-01 | openid + userinfo.email scopes only | Use indexed permissions, not live API |
+| 05-01 | Profile-based OAuth token storage | Matches existing profile pattern |
+| 05-01 | oauth_client_secret in ProfileConfig | Same pattern as service_account |
 
 ### Pending Todos
 
@@ -88,6 +92,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-02
-Stopped at: Completed Phase 4 (Embeddings) - Ready for Phase 5
+Last session: 2026-02-02T19:50:13Z
+Stopped at: Completed 05-01-PLAN.md (OAuth Authentication)
 Resume file: None

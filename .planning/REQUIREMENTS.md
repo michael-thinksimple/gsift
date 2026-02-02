@@ -35,16 +35,16 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Search
 
-- [ ] **SRCH-01**: Semantic search over path/name/summary embeddings
-- [ ] **SRCH-02**: Filter results by authenticated user's permissions
-- [ ] **SRCH-03**: Support folder-scoped search (within specific paths)
-- [ ] **SRCH-04**: Return relevance scores with results
+- [x] **SRCH-01**: Semantic search over path/name/summary embeddings
+- [x] **SRCH-02**: Filter results by authenticated user's permissions
+- [x] **SRCH-03**: Support folder-scoped search (within specific paths)
+- [x] **SRCH-04**: Return relevance scores with results
 
 ### Authentication
 
 - [x] **AUTH-01**: Service account authentication for indexing operations
-- [ ] **AUTH-02**: OAuth CLI flow for user authentication (search operations)
-- [ ] **AUTH-03**: Determine user identity from OAuth token for permission filtering
+- [x] **AUTH-02**: OAuth CLI flow for user authentication (search operations)
+- [x] **AUTH-03**: Determine user identity from OAuth token for permission filtering
 
 ### Output
 
@@ -132,13 +132,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PROC-02 | Phase 4 | Complete |
 | PROC-03 | Phase 4 | Complete |
 | PROC-04 | Phase 4 | Complete |
-| SRCH-01 | Phase 5 | Pending |
-| SRCH-02 | Phase 5 | Pending |
-| SRCH-03 | Phase 5 | Pending |
-| SRCH-04 | Phase 5 | Pending |
+| SRCH-01 | Phase 5 | Complete |
+| SRCH-02 | Phase 5 | Complete |
+| SRCH-03 | Phase 5 | Complete |
+| SRCH-04 | Phase 5 | Complete |
 | AUTH-01 | Phase 2 | Complete |
-| AUTH-02 | Phase 5 | Pending |
-| AUTH-03 | Phase 5 | Pending |
+| AUTH-02 | Phase 5 | Complete |
+| AUTH-03 | Phase 5 | Complete |
 | OUT-01 | Phase 6 | Pending |
 | OUT-02 | Phase 6 | Pending |
 | OUT-03 | Phase 6 | Pending |
@@ -163,4 +163,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-02-01*
-*Last updated: 2026-02-02 after Phase 4 completion*
+*Last updated: 2026-02-02 after Phase 5 completion*

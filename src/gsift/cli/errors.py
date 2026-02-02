@@ -100,3 +100,62 @@ def handle_exception(exc: Exception, json_output: bool) -> tuple[str, int]:
     error = exception_to_error(exc)
     formatted = format_error(error, json_output)
     return formatted, 1
+
+
+def format_response(
+    results: list[dict],
+    *,
+    query: str | None = None,
+    total_count: int | None = None,
+    offset: int = 0,
+    status: str = "success",
+    extra: dict | None = None,
+) -> str:
+    """Format JSON response with agent-friendly envelope.
+
+    Creates a consistent response structure for CLI output that includes
+    operational metadata agents need for processing results.
+
+    Args:
+        results: List of result dictionaries.
+        query: Original query string to echo back (for search).
+        total_count: Total matching results (for pagination).
+        offset: Current offset in result set.
+        status: Response status ("success", "partial", "error").
+        extra: Additional top-level fields to include.
+
+    Returns:
+        JSON string with response envelope.
+
+    Example output:
+        {
+            "status": "success",
+            "query": "budget reports",
+            "total_count": 47,
+            "returned_count": 25,
+            "offset": 0,
+            "results": [...]
+        }
+    """
+    envelope: dict[str, Any] = {
+        "status": status,
+        "returned_count": len(results),
+    }
+
+    # Add query if provided (for search commands)
+    if query is not None:
+        envelope["query"] = query
+
+    # Add pagination info if total_count provided
+    if total_count is not None:
+        envelope["total_count"] = total_count
+        envelope["offset"] = offset
+
+    # Add any extra fields
+    if extra:
+        envelope.update(extra)
+
+    # Results always last for readability
+    envelope["results"] = results
+
+    return json.dumps(envelope, indent=2)

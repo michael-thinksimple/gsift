@@ -132,6 +132,33 @@ class ChromaVectorStore:
         """
         self.collection.delete(ids=[file_id])
 
+    def validate_dimensions(self, expected_dim: int) -> None:
+        """Validate collection dimensions match expected model dimensions.
+
+        ChromaDB locks dimensions on first add. If switching models,
+        collection must be recreated.
+
+        Args:
+            expected_dim: Expected embedding dimensions (e.g., 384 for MiniLM)
+
+        Raises:
+            ValueError: If dimensions mismatch
+        """
+        count = self.collection.count()
+        if count == 0:
+            return  # Empty collection, will be set on first add
+
+        # Get sample to check dimensions
+        sample = self.collection.peek(limit=1)
+        if sample["embeddings"] and sample["embeddings"][0]:
+            actual_dim = len(sample["embeddings"][0])
+            if actual_dim != expected_dim:
+                raise ValueError(
+                    f"Collection has {actual_dim}-dimensional embeddings but model "
+                    f"produces {expected_dim}-dimensional embeddings. "
+                    f"Delete the collection to switch models: gsift reset --vectors"
+                )
+
     def close(self) -> None:
         """Clean up resources.
 

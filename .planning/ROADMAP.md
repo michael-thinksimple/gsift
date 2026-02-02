@@ -101,12 +101,12 @@ Plans:
   4. Results filtered to only files user has permission to access
   5. Folder-scoped search works (within specific paths)
   6. Relevance scores included with results
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 05-01: OAuth CLI authentication flow
-- [ ] 05-02: Permission filtering logic
-- [ ] 05-03: Semantic search with scoring
+- [ ] 05-01-PLAN.md — OAuth authentication module with token management and user identity extraction
+- [ ] 05-02-PLAN.md — Search engine core with query parsing, permission filtering, and relevance scoring
+- [ ] 05-03-PLAN.md — CLI integration for auth and search commands
 
 ### Phase 6: CLI & Output
 **Goal**: Complete CLI interface with JSON output for LLM/agent consumption
@@ -166,7 +166,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
 | 3. Content Extraction | 3/3 | Complete | 2026-02-02 |
 | 4. Embeddings | 3/3 | Complete | 2026-02-02 |
-| 5. Search Core | 0/3 | Not started | - |
+| 5. Search Core | 0/3 | Planned | - |
 | 6. CLI & Output | 0/2 | Not started | - |
 | 7. Media Processing | 0/2 | Not started | - |
 | 8. Incremental Sync | 0/2 | Not started | - |
@@ -177,4 +177,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 *Phase 2 planned: 2026-02-02*
 *Phase 3 planned: 2026-02-02*
 *Phase 4 planned: 2026-02-02*
+*Phase 5 planned: 2026-02-02*
 *Total phases: 8 | Total plans: 19 | Requirements: 37/37 mapped*

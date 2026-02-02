@@ -12,7 +12,7 @@ gsift is built in two macro-phases: indexing (service account crawls metadata an
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Foundation** - Project structure, storage abstractions, core architecture
+- [x] **Phase 1: Foundation** - Project structure, storage abstractions, core architecture
 - [ ] **Phase 2: Drive Crawler** - Service account auth, metadata crawling, permission capture
 - [ ] **Phase 3: Content Extraction** - Text extraction from Google Docs, PDF, DOCX
 - [ ] **Phase 4: Embeddings** - Vector generation and ChromaDB storage
@@ -36,8 +36,8 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans**: 2 plans
 
 Plans:
-- [ ] 01-01-PLAN.md - Package scaffolding, storage interfaces, configuration system
-- [ ] 01-02-PLAN.md - Storage implementations (SQLite, ChromaDB) and CLI entry point
+- [x] 01-01-PLAN.md - Package scaffolding, storage interfaces, configuration system
+- [x] 01-02-PLAN.md - Storage implementations (SQLite, ChromaDB) and CLI entry point
 
 ### Phase 2: Drive Crawler
 **Goal**: Service account can crawl Drive paths and capture file metadata with permissions into SQLite
@@ -160,7 +160,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation | 0/2 | Planned | - |
+| 1. Foundation | 2/2 | Complete | 2026-02-02 |
 | 2. Drive Crawler | 0/3 | Not started | - |
 | 3. Content Extraction | 0/2 | Not started | - |
 | 4. Embeddings | 0/2 | Not started | - |

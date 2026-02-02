@@ -104,6 +104,23 @@ class LLMConfig(BaseModel):
     )
 
 
+class EmbeddingConfig(BaseModel):
+    """Embedding configuration for a profile."""
+
+    model: str = Field(
+        default="sentence-transformers/all-MiniLM-L6-v2",
+        description="Sentence-transformers model identifier",
+    )
+    batch_size: int = Field(
+        default=32,
+        description="Batch size for encoding (32 for GPU, 8-16 for CPU)",
+    )
+    device: str | None = Field(
+        default=None,
+        description="Device override (cuda, mps, cpu). None = auto-detect",
+    )
+
+
 class IndexPathConfig(BaseModel):
     """Configuration for a single Drive path to index."""
 
@@ -153,6 +170,10 @@ class ProfileConfig(BaseModel):
     llm: LLMConfig = Field(
         default_factory=LLMConfig,
         description="LLM configuration for summarization",
+    )
+    embedding: EmbeddingConfig = Field(
+        default_factory=EmbeddingConfig,
+        description="Embedding configuration for vector generation",
     )
 
 

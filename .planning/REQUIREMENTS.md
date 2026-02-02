@@ -18,17 +18,17 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Content Extraction
 
-- [ ] **CONT-01**: Extract content from Google Docs (export as text)
-- [ ] **CONT-02**: Extract content from Google Sheets (export as CSV/text)
-- [ ] **CONT-03**: Extract content from Google Slides (export as text)
-- [ ] **CONT-04**: Extract content from PDF files
-- [ ] **CONT-05**: Extract content from DOCX files
+- [x] **CONT-01**: Extract content from Google Docs (export as text)
+- [x] **CONT-02**: Extract content from Google Sheets (export as CSV/text)
+- [x] **CONT-03**: Extract content from Google Slides (export as text)
+- [x] **CONT-04**: Extract content from PDF files
+- [x] **CONT-05**: Extract content from DOCX files
 - [ ] **CONT-06**: Generate descriptions for images via vision model
 - [ ] **CONT-07**: Generate descriptions for videos (transcription/vision)
 
 ### Processing
 
-- [ ] **PROC-01**: Generate LLM summaries for each file's content
+- [x] **PROC-01**: Generate LLM summaries for each file's content
 - [ ] **PROC-02**: Create embeddings from combined path + name + summary
 - [ ] **PROC-03**: Store embeddings in ChromaDB with file references
 - [ ] **PROC-04**: Track processing state (pending, processed, failed)
@@ -121,14 +121,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | INDEX-04 | Phase 2 | Complete |
 | INDEX-05 | Phase 8 | Pending |
 | INDEX-06 | Phase 2 | Complete |
-| CONT-01 | Phase 3 | Pending |
-| CONT-02 | Phase 3 | Pending |
-| CONT-03 | Phase 3 | Pending |
-| CONT-04 | Phase 3 | Pending |
-| CONT-05 | Phase 3 | Pending |
+| CONT-01 | Phase 3 | Complete |
+| CONT-02 | Phase 3 | Complete |
+| CONT-03 | Phase 3 | Complete |
+| CONT-04 | Phase 3 | Complete |
+| CONT-05 | Phase 3 | Complete |
 | CONT-06 | Phase 7 | Pending |
 | CONT-07 | Phase 7 | Pending |
-| PROC-01 | Phase 7 | Pending |
+| PROC-01 | Phase 3 | Complete |
 | PROC-02 | Phase 4 | Pending |
 | PROC-03 | Phase 4 | Pending |
 | PROC-04 | Phase 4 | Pending |
@@ -163,4 +163,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-02-01*
-*Last updated: 2026-02-02 after Phase 2 completion*
+*Last updated: 2026-02-02 after Phase 3 completion*

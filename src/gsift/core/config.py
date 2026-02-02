@@ -163,6 +163,10 @@ class ProfileConfig(BaseModel):
         default=None,
         description="Path to service account JSON file",
     )
+    oauth_client_secret: Optional[str] = Field(
+        default=None,
+        description="Path to OAuth client_secret.json file for user authentication",
+    )
     index: IndexConfig = Field(
         default_factory=IndexConfig,
         description="Index command configuration",

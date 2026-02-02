@@ -1,14 +1,47 @@
 """Content extraction module.
 
-This module provides the infrastructure for extracting text content from
-Google Drive files and generating LLM summaries.
+Provides extractors for different file types:
+- WorkspaceExtractor: Google Docs, Sheets, Slides
+- BinaryExtractor: PDF, DOCX
 
-Classes:
-    ExtractionResult: Result of content extraction from a file.
-    SummaryResult: Result of LLM summarization.
-    Extractor: Protocol for content extractors.
+Alt-text handling:
+- Google Docs: Included inline by Drive Export API
+- Google Slides: Extracted from image description fields
+- PDF/DOCX: Included in Docling markdown export when available
 """
 
 from gsift.extraction.base import ExtractionResult, Extractor, SummaryResult
+from gsift.extraction.workspace import (
+    WorkspaceExtractor,
+    GOOGLE_DOCS_MIME,
+    GOOGLE_SLIDES_MIME,
+    GOOGLE_SHEETS_MIME,
+)
+from gsift.extraction.binary import (
+    BinaryExtractor,
+    PDF_MIME,
+    DOCX_MIME,
+)
 
-__all__ = ["ExtractionResult", "SummaryResult", "Extractor"]
+# All supported MIME types
+SUPPORTED_MIME_TYPES = frozenset([
+    GOOGLE_DOCS_MIME,
+    GOOGLE_SLIDES_MIME,
+    GOOGLE_SHEETS_MIME,
+    PDF_MIME,
+    DOCX_MIME,
+])
+
+__all__ = [
+    "ExtractionResult",
+    "SummaryResult",
+    "Extractor",
+    "WorkspaceExtractor",
+    "BinaryExtractor",
+    "SUPPORTED_MIME_TYPES",
+    "GOOGLE_DOCS_MIME",
+    "GOOGLE_SLIDES_MIME",
+    "GOOGLE_SHEETS_MIME",
+    "PDF_MIME",
+    "DOCX_MIME",
+]

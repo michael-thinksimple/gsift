@@ -13,7 +13,7 @@ gsift is built in two macro-phases: indexing (service account crawls metadata an
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation** - Project structure, storage abstractions, core architecture
-- [ ] **Phase 2: Drive Crawler** - Service account auth, metadata crawling, permission capture
+- [x] **Phase 2: Drive Crawler** - Service account auth, metadata crawling, permission capture
 - [ ] **Phase 3: Content Extraction** - Text extraction from Google Docs, PDF, DOCX
 - [ ] **Phase 4: Embeddings** - Vector generation and ChromaDB storage
 - [ ] **Phase 5: Search Core** - OAuth auth, semantic search, permission filtering
@@ -52,9 +52,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 02-01-PLAN.md — Service account auth, Drive API wrapper, config extension for index paths
-- [ ] 02-02-PLAN.md — BFS crawler with pagination, rate limiting, and checkpoint/resume
-- [ ] 02-03-PLAN.md — Permission extraction, metadata storage, and CLI index command
+- [x] 02-01-PLAN.md — Service account auth, Drive API wrapper, config extension for index paths
+- [x] 02-02-PLAN.md — BFS crawler with pagination, rate limiting, and checkpoint/resume
+- [x] 02-03-PLAN.md — Permission extraction, metadata storage, and CLI index command
 
 ### Phase 3: Content Extraction
 **Goal**: Extract text content from common document formats for embedding
@@ -161,7 +161,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation | 2/2 | Complete | 2026-02-02 |
-| 2. Drive Crawler | 0/3 | Planned | - |
+| 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
 | 3. Content Extraction | 0/2 | Not started | - |
 | 4. Embeddings | 0/2 | Not started | - |
 | 5. Search Core | 0/3 | Not started | - |

@@ -9,12 +9,12 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Indexing
 
-- [ ] **INDEX-01**: Service account can crawl specified Drive paths recursively
-- [ ] **INDEX-02**: Capture file metadata (name, mimeType, modifiedTime, createdTime, size, parents, webViewLink)
-- [ ] **INDEX-03**: Capture permissions for each file (who has access, with what role)
-- [ ] **INDEX-04**: Support both My Drive and Shared Drives
+- [x] **INDEX-01**: Service account can crawl specified Drive paths recursively
+- [x] **INDEX-02**: Capture file metadata (name, mimeType, modifiedTime, createdTime, size, parents, webViewLink)
+- [x] **INDEX-03**: Capture permissions for each file (who has access, with what role)
+- [x] **INDEX-04**: Support both My Drive and Shared Drives
 - [ ] **INDEX-05**: Incremental sync via Changes API (only re-process changed files)
-- [ ] **INDEX-06**: Store metadata and permissions in SQLite
+- [x] **INDEX-06**: Store metadata and permissions in SQLite
 
 ### Content Extraction
 
@@ -42,7 +42,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Authentication
 
-- [ ] **AUTH-01**: Service account authentication for indexing operations
+- [x] **AUTH-01**: Service account authentication for indexing operations
 - [ ] **AUTH-02**: OAuth CLI flow for user authentication (search operations)
 - [ ] **AUTH-03**: Determine user identity from OAuth token for permission filtering
 
@@ -115,12 +115,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INDEX-01 | Phase 2 | Pending |
-| INDEX-02 | Phase 2 | Pending |
-| INDEX-03 | Phase 2 | Pending |
-| INDEX-04 | Phase 2 | Pending |
+| INDEX-01 | Phase 2 | Complete |
+| INDEX-02 | Phase 2 | Complete |
+| INDEX-03 | Phase 2 | Complete |
+| INDEX-04 | Phase 2 | Complete |
 | INDEX-05 | Phase 8 | Pending |
-| INDEX-06 | Phase 2 | Pending |
+| INDEX-06 | Phase 2 | Complete |
 | CONT-01 | Phase 3 | Pending |
 | CONT-02 | Phase 3 | Pending |
 | CONT-03 | Phase 3 | Pending |
@@ -136,7 +136,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SRCH-02 | Phase 5 | Pending |
 | SRCH-03 | Phase 5 | Pending |
 | SRCH-04 | Phase 5 | Pending |
-| AUTH-01 | Phase 2 | Pending |
+| AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 5 | Pending |
 | AUTH-03 | Phase 5 | Pending |
 | OUT-01 | Phase 6 | Pending |
@@ -163,4 +163,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-02-01*
-*Last updated: 2026-02-02 after Phase 1 completion*
+*Last updated: 2026-02-02 after Phase 2 completion*

@@ -99,6 +99,12 @@ class ProcessingStatus(Base):
         - pending: Not yet summarized
         - completed: Summary generated
         - failed: LLM error occurred
+    - embedding_status: Embedding generation state
+        - pending: Not yet embedded
+        - completed: Embedding generated
+        - failed: Embedding error occurred
+    - embedding_error: Error message if embedding failed
+    - embedding_hash: SHA256 hash of embedded text (path+name+summary) for change detection
     """
 
     __tablename__ = "processing_status"
@@ -120,6 +126,11 @@ class ProcessingStatus(Base):
     # Summary status tracking
     summary_status: Mapped[str] = mapped_column(String(16), default="pending")
     summary_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Embedding status tracking
+    embedding_status: Mapped[str] = mapped_column(String(16), default="pending")
+    embedding_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    embedding_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     # Relationship back to File
     file: Mapped["File"] = relationship(back_populates="status")

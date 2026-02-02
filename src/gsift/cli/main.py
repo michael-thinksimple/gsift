@@ -101,6 +101,159 @@ def version(ctx: typer.Context) -> None:
     raise typer.Exit(code=0)
 
 
+@app.command()
+def index(
+    ctx: typer.Context,
+    resume: bool = typer.Option(
+        False, "--resume", help="Resume interrupted crawl"
+    ),
+) -> None:
+    """Crawl configured Drive paths and index file metadata.
+
+    Reads index paths from config file. Use --resume to continue
+    an interrupted crawl from its last checkpoint.
+    """
+    import logging
+
+    from gsift.core import extract_drive_id
+    from gsift.core.config import ensure_data_dir
+    from gsift.core.drive import create_drive_service
+    from gsift.crawler import CheckpointStore, DriveIndexer
+    from gsift.storage.metadata import SQLiteMetadataStore
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    verbose = cli_ctx.get("verbose", False)
+    json_output = cli_ctx.get("json_output", False)
+
+    # Set up logging
+    if verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found in config",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Check service account
+    if not profile_config.service_account:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"No service_account configured for profile '{profile_name}'",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Check index paths
+    index_paths = profile_config.index.paths
+    if not index_paths:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"No index paths configured for profile '{profile_name}'",
+            details={"hint": "Add 'index.paths' to your config.yaml"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Extract folder IDs from paths/URLs
+    folder_ids = []
+    for path_config in index_paths:
+        folder_id = extract_drive_id(path_config.path)
+        if not folder_id:
+            error = GsiftError(
+                code="CONFIG_ERROR",
+                message=f"Invalid Drive path: {path_config.path}",
+                details={"label": path_config.label},
+            )
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+        folder_ids.append(folder_id)
+
+    try:
+        # Create Drive service
+        drive = create_drive_service(profile_config.service_account)
+
+        # Set up storage
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+
+        metadata_store = SQLiteMetadataStore(db_path)
+        metadata_store.initialize()
+
+        # Set up checkpoint store
+        checkpoint_db = data_dir / "checkpoints.db"
+        crawl_id = None
+        if resume:
+            # Try to find existing crawl to resume
+            temp_store = CheckpointStore(checkpoint_db)
+            crawl_id = temp_store.get_latest_crawl_id()
+            if crawl_id and verbose:
+                typer.echo(f"Resuming crawl: {crawl_id}")
+
+        checkpoint_store = CheckpointStore(checkpoint_db, crawl_id)
+
+        # Create indexer
+        indexer = DriveIndexer(
+            drive_service=drive,
+            checkpoint_store=checkpoint_store,
+            metadata_store=metadata_store,
+            verbose=verbose,
+        )
+
+        # Run crawl
+        stats = indexer.crawl(folder_ids)
+
+        # Output results
+        if json_output:
+            typer.echo(json.dumps({
+                "status": "success" if stats.errors == 0 else "partial",
+                "files_found": stats.files_found,
+                "folders_processed": stats.folders_processed,
+                "errors": stats.errors,
+                "duration_seconds": stats.duration_seconds,
+            }))
+        elif verbose:
+            typer.echo(
+                f"Index complete: {stats.files_found} files, "
+                f"{stats.folders_processed} folders, "
+                f"{stats.errors} errors "
+                f"({stats.duration_seconds:.1f}s)"
+            )
+        elif stats.errors > 0:
+            # Quiet mode: only output errors to stderr
+            typer.echo(
+                f"Indexing completed with {stats.errors} error(s)",
+                err=True
+            )
+
+        raise typer.Exit(code=0 if stats.errors == 0 else 1)
+
+    except FileNotFoundError as e:
+        error = GsiftError(
+            code="FILE_NOT_FOUND",
+            message=str(e),
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(
+            code="INDEX_ERROR",
+            message=f"Crawl failed: {e}",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 def cli() -> None:
     """Entry point for CLI.
 

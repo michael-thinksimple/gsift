@@ -1,0 +1,292 @@
+"""Drive indexer with BFS traversal and rate limiting.
+
+Implements recursive Drive crawling with:
+- Breadth-first traversal for natural checkpoint boundaries
+- Automatic retry with exponential backoff for rate limits
+- Pagination handling for large folders
+- Support for both My Drive and Shared Drives
+"""
+
+import logging
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Callable, Iterator, Optional
+
+from googleapiclient.errors import HttpError
+from tenacity import (
+    before_sleep_log,
+    retry,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_random_exponential,
+)
+
+from gsift.core.drive import DriveService
+from gsift.crawler.checkpoint import CheckpointStore
+
+logger = logging.getLogger(__name__)
+
+# Fields to request from files.list() API
+# Note: permissions will be fetched in Plan 03 with full metadata
+FILE_FIELDS = ",".join([
+    "id",
+    "name",
+    "mimeType",
+    "parents",
+    "size",
+    "createdTime",
+    "modifiedTime",
+    "webViewLink",
+    "md5Checksum",
+    "driveId",
+])
+
+FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+
+
+def is_retryable_error(exception: BaseException) -> bool:
+    """Check if error should trigger retry.
+
+    Retries on:
+    - 429 Too Many Requests
+    - 5xx Server errors
+    - 403 with userRateLimitExceeded reason
+    """
+    if isinstance(exception, HttpError):
+        status = exception.resp.status
+        if status in (429, 500, 502, 503, 504):
+            return True
+        if status == 403 and b"userRateLimitExceeded" in exception.content:
+            return True
+    return False
+
+
+@dataclass
+class FolderTask:
+    """A folder queued for processing."""
+
+    folder_id: str
+    path: str
+    depth: int
+
+
+@dataclass
+class CrawlStats:
+    """Statistics from a crawl run."""
+
+    files_found: int = 0
+    folders_processed: int = 0
+    errors: int = 0
+    started_at: datetime = field(default_factory=datetime.utcnow)
+    completed_at: Optional[datetime] = None
+
+    @property
+    def duration_seconds(self) -> float:
+        """Duration of crawl in seconds."""
+        end = self.completed_at or datetime.utcnow()
+        return (end - self.started_at).total_seconds()
+
+
+class DriveIndexer:
+    """Crawls Google Drive folders using BFS with checkpoint support.
+
+    Features:
+    - Breadth-first traversal for folder-level checkpointing
+    - Automatic retry with exponential backoff on rate limits
+    - Pagination for large folders
+    - Resume capability via checkpoint store
+    """
+
+    def __init__(
+        self,
+        drive_service: DriveService,
+        checkpoint_store: CheckpointStore,
+        page_size: int = 100,
+        on_file: Optional[Callable[[dict], None]] = None,
+        verbose: bool = False,
+    ) -> None:
+        """Initialize the indexer.
+
+        Args:
+            drive_service: Authenticated Drive API service.
+            checkpoint_store: Store for checkpoint state.
+            page_size: Number of files per API request (1-1000).
+            on_file: Callback invoked for each file discovered.
+            verbose: Whether to log progress messages.
+        """
+        self.drive = drive_service
+        self.checkpoint = checkpoint_store
+        self.page_size = min(max(page_size, 1), 1000)
+        self.on_file = on_file
+        self.verbose = verbose
+        self._stats = CrawlStats()
+
+    @retry(
+        retry=retry_if_exception(is_retryable_error),
+        wait=wait_random_exponential(multiplier=1, min=1, max=60),
+        stop=stop_after_attempt(6),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        reraise=True,
+    )
+    def _list_files(
+        self,
+        folder_id: str,
+        page_token: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """List files in a folder with retry on rate limits.
+
+        Args:
+            folder_id: Google Drive folder ID.
+            page_token: Pagination token for continuation.
+
+        Returns:
+            API response with 'files' list and optional 'nextPageToken'.
+        """
+        return (
+            self.drive.service.files()
+            .list(
+                q=f"'{folder_id}' in parents and trashed=false",
+                pageSize=self.page_size,
+                fields=f"nextPageToken, files({FILE_FIELDS})",
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+                pageToken=page_token,
+            )
+            .execute()
+        )
+
+    def _process_folder(self, task: FolderTask) -> Iterator[FolderTask]:
+        """Process a single folder, yielding child folder tasks.
+
+        Args:
+            task: Folder task to process.
+
+        Yields:
+            FolderTask for each child folder discovered.
+        """
+        if self.verbose:
+            logger.info(f"Processing folder: {task.path} (depth={task.depth})")
+
+        self.checkpoint.mark_in_progress(task.folder_id)
+        page_token = None
+        files_in_folder = 0
+
+        try:
+            while True:
+                # Fetch page of files
+                response = self._list_files(task.folder_id, page_token)
+                files = response.get("files", [])
+
+                for file_item in files:
+                    files_in_folder += 1
+                    self._stats.files_found += 1
+
+                    # Build file path
+                    file_path = f"{task.path}{file_item['name']}"
+                    if file_item["mimeType"] == FOLDER_MIME_TYPE:
+                        file_path += "/"
+
+                    # Add path to file data
+                    file_item["_path"] = file_path
+
+                    # Invoke callback
+                    if self.on_file:
+                        self.on_file(file_item)
+
+                    # Queue child folders
+                    if file_item["mimeType"] == FOLDER_MIME_TYPE:
+                        child_task = FolderTask(
+                            folder_id=file_item["id"],
+                            path=file_path,
+                            depth=task.depth + 1,
+                        )
+                        self.checkpoint.add_folder(
+                            child_task.folder_id,
+                            child_task.path,
+                            child_task.depth,
+                        )
+                        yield child_task
+
+                # Check for more pages
+                page_token = response.get("nextPageToken")
+                if page_token:
+                    # Save checkpoint with page token for resume
+                    self.checkpoint.update_progress(
+                        task.folder_id, files_in_folder, page_token
+                    )
+                else:
+                    break
+
+            # Folder complete
+            self.checkpoint.mark_completed(task.folder_id, files_in_folder)
+            self._stats.folders_processed += 1
+
+            if self.verbose:
+                logger.info(
+                    f"Completed folder: {task.path} ({files_in_folder} files)"
+                )
+
+        except Exception as e:
+            self.checkpoint.mark_failed(task.folder_id, str(e))
+            self._stats.errors += 1
+            logger.error(f"Failed to process folder {task.path}: {e}")
+            raise
+
+    def crawl(self, root_folder_ids: list[str]) -> CrawlStats:
+        """Crawl specified Drive folders using BFS.
+
+        Args:
+            root_folder_ids: List of folder IDs to crawl.
+
+        Returns:
+            CrawlStats with summary of crawl results.
+        """
+        self._stats = CrawlStats()
+
+        # Initialize queue with root folders
+        queue: deque[FolderTask] = deque()
+
+        for folder_id in root_folder_ids:
+            # Check if already completed (resume case)
+            if not self.checkpoint.is_completed(folder_id):
+                task = FolderTask(folder_id=folder_id, path="/", depth=0)
+                self.checkpoint.add_folder(folder_id, "/", 0)
+                queue.append(task)
+
+        # Also add any pending folders from previous run (resume)
+        for folder_id, path, depth in self.checkpoint.get_pending_folders():
+            if not any(t.folder_id == folder_id for t in queue):
+                queue.append(FolderTask(folder_id, path, depth))
+
+        if self.verbose:
+            logger.info(f"Starting crawl with {len(queue)} root folders")
+
+        # BFS traversal
+        while queue:
+            task = queue.popleft()
+
+            # Skip if already completed (may have been added multiple ways)
+            if self.checkpoint.is_completed(task.folder_id):
+                continue
+
+            # Process folder and queue children
+            for child_task in self._process_folder(task):
+                queue.append(child_task)
+
+        self._stats.completed_at = datetime.utcnow()
+
+        if self.verbose:
+            logger.info(
+                f"Crawl complete: {self._stats.files_found} files, "
+                f"{self._stats.folders_processed} folders, "
+                f"{self._stats.errors} errors, "
+                f"{self._stats.duration_seconds:.1f}s"
+            )
+
+        return self._stats
+
+    @property
+    def stats(self) -> CrawlStats:
+        """Get current crawl statistics."""
+        return self._stats

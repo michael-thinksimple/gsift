@@ -6,12 +6,45 @@ This module provides XDG-compliant configuration handling:
 - YAML configuration with Pydantic validation
 """
 
+import re
 from pathlib import Path
 from typing import Optional
 
 import yaml
 from platformdirs import user_config_dir, user_data_dir
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+# Regex pattern for extracting Drive IDs from URLs
+_DRIVE_URL_PATTERN = re.compile(r'(?:folders/|file/d/|open\?id=|id=)([-\w]{25,})')
+# Bare ID pattern: 25+ chars, alphanumeric + hyphens + underscores
+_BARE_ID_PATTERN = re.compile(r'^[-\w]{25,}$')
+
+
+def extract_drive_id(url_or_id: str) -> Optional[str]:
+    """Extract Google Drive folder/file ID from URL or bare ID.
+
+    Args:
+        url_or_id: Either a bare Drive ID or a full Drive URL.
+
+    Returns:
+        The extracted Drive ID, or None if no valid ID found.
+
+    Examples:
+        >>> extract_drive_id("1ABC123DEF456GHI789JKL012MNO")
+        '1ABC123DEF456GHI789JKL012MNO'
+        >>> extract_drive_id("https://drive.google.com/drive/folders/1ABC123DEF456GHI789JKL012MNO")
+        '1ABC123DEF456GHI789JKL012MNO'
+    """
+    # Check if it's a bare ID first
+    if _BARE_ID_PATTERN.match(url_or_id):
+        return url_or_id
+
+    # Try to extract from URL
+    match = _DRIVE_URL_PATTERN.search(url_or_id)
+    if match:
+        return match.group(1)
+
+    return None
 
 APP_NAME = "gsift"
 
@@ -46,12 +79,51 @@ def get_config_file() -> Path:
     return get_config_dir() / "config.yaml"
 
 
+class IndexPathConfig(BaseModel):
+    """Configuration for a single Drive path to index."""
+
+    path: str = Field(
+        description="Folder ID or full Drive URL",
+    )
+    label: Optional[str] = Field(
+        default=None,
+        description="Human-readable label for this path",
+    )
+
+
+class IndexConfig(BaseModel):
+    """Configuration for index command."""
+
+    paths: list[IndexPathConfig] = Field(
+        default_factory=list,
+        description="Drive paths to crawl",
+    )
+
+    @field_validator('paths', mode='before')
+    @classmethod
+    def _convert_paths(cls, v: list) -> list[dict]:
+        """Convert string paths to IndexPathConfig dicts."""
+        if not isinstance(v, list):
+            return v
+        result = []
+        for item in v:
+            if isinstance(item, str):
+                result.append({"path": item})
+            else:
+                result.append(item)
+        return result
+
+
 class ProfileConfig(BaseModel):
     """Configuration for a single profile."""
 
     service_account: Optional[str] = Field(
         default=None,
         description="Path to service account JSON file",
+    )
+    index: IndexConfig = Field(
+        default_factory=IndexConfig,
+        description="Index command configuration",
     )
 
 

@@ -332,6 +332,85 @@ class SQLiteMetadataStore:
 
             session.commit()
 
+    def get_files_for_embedding(
+        self,
+        retry_failed: bool = False,
+        force_all: bool = False,
+        file_ids: Optional[List[str]] = None,
+    ) -> List[File]:
+        """Get files that need embedding generation.
+
+        Args:
+            retry_failed: Include previously failed files
+            force_all: Ignore hash checks, re-embed everything
+            file_ids: Specific file IDs to process (optional)
+
+        Returns:
+            List of File objects needing embedding (must have summary)
+        """
+        with Session(self.engine) as session:
+            query = session.query(File).outerjoin(ProcessingStatus)
+
+            # Filter to specific file IDs if provided
+            if file_ids:
+                query = query.filter(File.file_id.in_(file_ids))
+
+            # Must have a summary (summary IS NOT NULL)
+            query = query.filter(File.summary.isnot(None))
+
+            # Exclude folders
+            query = query.filter(File.mime_type != "application/vnd.google-apps.folder")
+
+            if force_all:
+                # Include all files with summaries
+                pass
+            elif retry_failed:
+                # Pending OR failed
+                query = query.filter(
+                    (ProcessingStatus.embedding_status.is_(None))
+                    | (ProcessingStatus.embedding_status == "pending")
+                    | (ProcessingStatus.embedding_status == "failed")
+                )
+            else:
+                # Only pending (no status or pending)
+                query = query.filter(
+                    (ProcessingStatus.embedding_status.is_(None))
+                    | (ProcessingStatus.embedding_status == "pending")
+                )
+
+            return query.all()
+
+    def update_embedding_status(
+        self,
+        file_id: str,
+        embedding_status: Optional[str] = None,
+        embedding_error: Optional[str] = None,
+        embedding_hash: Optional[str] = None,
+    ) -> None:
+        """Update embedding status for a file.
+
+        Args:
+            file_id: The Google Drive file ID.
+            embedding_status: New status (pending/completed/failed).
+            embedding_error: Error message if failed.
+            embedding_hash: SHA256 hash of embedded content.
+        """
+        with Session(self.engine) as session:
+            # Get or create ProcessingStatus
+            status = session.get(ProcessingStatus, file_id)
+            if not status:
+                status = ProcessingStatus(file_id=file_id)
+                session.add(status)
+
+            if embedding_status:
+                status.embedding_status = embedding_status
+            if embedding_error:
+                status.embedding_error = embedding_error
+            if embedding_hash:
+                status.embedding_hash = embedding_hash
+
+            session.commit()
+
     def close(self) -> None:
         """Clean up resources (dispose of engine).
 

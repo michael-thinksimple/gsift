@@ -1,0 +1,91 @@
+"""SQLAlchemy ORM models for gsift metadata storage.
+
+This module defines the database schema using SQLAlchemy 2.0 DeclarativeBase patterns
+with Mapped[] and mapped_column() for type-safe model definitions.
+"""
+
+from datetime import datetime
+from typing import List, Optional
+
+from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    """Base class for all SQLAlchemy models."""
+
+    pass
+
+
+class File(Base):
+    """Model for storing Google Drive file metadata.
+
+    This table stores the core file information retrieved from the Google Drive API,
+    including name, path, MIME type, and timestamps.
+    """
+
+    __tablename__ = "files"
+
+    file_id: Mapped[str] = mapped_column(String(44), primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    mime_type: Mapped[str] = mapped_column(String(127))
+    path: Mapped[str] = mapped_column(Text)
+    parent_id: Mapped[Optional[str]] = mapped_column(String(44), nullable=True)
+    size_bytes: Mapped[Optional[int]] = mapped_column(nullable=True)
+    created_time: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    modified_time: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    md5_checksum: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    web_view_link: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    indexed_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+
+    # Relationships
+    permissions: Mapped[List["Permission"]] = relationship(
+        back_populates="file", cascade="all, delete-orphan"
+    )
+    status: Mapped[Optional["ProcessingStatus"]] = relationship(
+        back_populates="file", cascade="all, delete-orphan", uselist=False
+    )
+
+
+class Permission(Base):
+    """Model for storing file permission information.
+
+    Tracks who has access to each file (user, group, domain, or anyone).
+    """
+
+    __tablename__ = "permissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    file_id: Mapped[str] = mapped_column(
+        ForeignKey("files.file_id", ondelete="CASCADE")
+    )
+    permission_id: Mapped[str] = mapped_column(String(44))
+    type: Mapped[str] = mapped_column(String(16))  # user, group, domain, anyone
+    role: Mapped[str] = mapped_column(String(16))  # owner, writer, reader
+    email_address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    domain: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    # Relationship back to File
+    file: Mapped["File"] = relationship(back_populates="permissions")
+
+
+class ProcessingStatus(Base):
+    """Model for tracking file processing status.
+
+    Used to track which files have been processed for embedding generation,
+    including retry tracking for failed attempts.
+    """
+
+    __tablename__ = "processing_status"
+
+    file_id: Mapped[str] = mapped_column(
+        ForeignKey("files.file_id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(default=0)
+    last_attempt: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    # Relationship back to File
+    file: Mapped["File"] = relationship(back_populates="status")

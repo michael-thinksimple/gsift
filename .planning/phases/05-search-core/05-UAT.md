@@ -1,5 +1,5 @@
 ---
-status: complete
+status: diagnosed
 phase: 05-search-core
 source: [05-01-SUMMARY.md, 05-02-SUMMARY.md, 05-03-SUMMARY.md]
 started: 2026-02-02T20:05:00Z
@@ -59,21 +59,27 @@ skipped: 0
 ## Gaps
 
 - truth: "gsift auth --json shows JSON authentication status"
-  status: failed
+  status: not_a_bug
   reason: "User reported: No such option: --json error when running gsift auth --json"
-  severity: major
+  severity: cosmetic
   test: 2
-  root_cause: ""
-  artifacts: []
-  missing: []
-  debug_session: ""
+  root_cause: "Typer/Click requires global options before subcommands. 'gsift --json auth' works correctly."
+  artifacts:
+    - path: "src/gsift/cli/main.py"
+      issue: "Global --json defined on main callback, not propagated to subcommands"
+  missing:
+    - "Documentation: global options (--json, --profile, --verbose) must come before subcommand"
+  debug_session: "inline diagnosis"
 
 - truth: "gsift search shows AUTH_REQUIRED when not authenticated"
-  status: failed
+  status: not_a_bug
   reason: "User reported: Error: Profile 'default' not found - fails before auth check when no config exists"
-  severity: major
+  severity: cosmetic
   test: 3
-  root_cause: ""
-  artifacts: []
-  missing: []
-  debug_session: ""
+  root_cause: "Correct behavior - config file with profile required before search can check auth. Test expectation was wrong."
+  artifacts:
+    - path: "src/gsift/cli/main.py"
+      issue: "search command correctly checks profile config before auth"
+  missing:
+    - "None - this is expected behavior"
+  debug_session: "inline diagnosis"

@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 3 of 8 (Content Extraction)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: In progress
-Last activity: 2026-02-02 - Completed 03-01-PLAN.md
+Last activity: 2026-02-02 - Completed 03-02-PLAN.md
 
-Progress: [███░░░░░░░] 30%
+Progress: [████░░░░░░] 35%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 6
-- Average duration: 3.5 min
-- Total execution time: 21 min
+- Total plans completed: 7
+- Average duration: 3.4 min
+- Total execution time: 24 min
 
 **By Phase:**
 
@@ -29,10 +29,10 @@ Progress: [███░░░░░░░] 30%
 |-------|-------|-------|----------|
 | 01-foundation | 2 | 7 min | 3.5 min |
 | 02-drive-crawler | 3 | 11 min | 3.7 min |
-| 03-content-extraction | 1 | 3 min | 3 min |
+| 03-content-extraction | 2 | 6 min | 3 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-02 (3 min), 02-01 (4 min), 02-02 (3 min), 02-03 (4 min), 03-01 (3 min)
+- Last 5 plans: 02-01 (4 min), 02-02 (3 min), 02-03 (4 min), 03-01 (3 min), 03-02 (3 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -62,6 +62,10 @@ Recent decisions affecting current work:
 | 02-03 | drive_id on File model | Shared Drive support (null for My Drive) |
 | 03-01 | Separate extraction/summary status | Independent tracking of extraction vs summarization |
 | 03-01 | Extractor Protocol pattern | Structural typing for pluggable extractors |
+| 03-02 | Drive Export text/plain for Docs | Includes alt-text from images inline |
+| 03-02 | Slides API with boundary markers | "Slide N:" markers preserve slide structure |
+| 03-02 | gspread for Sheets export | Multi-tab with H2 headers per user requirement |
+| 03-02 | Docling markdown for PDF/DOCX | Unified extraction with alt-text preservation |
 
 ### Pending Todos
 
@@ -74,5 +78,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-02
-Stopped at: Completed 03-01-PLAN.md
+Stopped at: Completed 03-02-PLAN.md
 Resume file: None

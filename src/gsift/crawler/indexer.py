@@ -11,7 +11,7 @@ import logging
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional
 
 from googleapiclient.errors import HttpError
 from tenacity import (
@@ -25,10 +25,12 @@ from tenacity import (
 from gsift.core.drive import DriveService
 from gsift.crawler.checkpoint import CheckpointStore
 
+if TYPE_CHECKING:
+    from gsift.storage.metadata import SQLiteMetadataStore
+
 logger = logging.getLogger(__name__)
 
 # Fields to request from files.list() API
-# Note: permissions will be fetched in Plan 03 with full metadata
 FILE_FIELDS = ",".join([
     "id",
     "name",
@@ -40,7 +42,19 @@ FILE_FIELDS = ",".join([
     "webViewLink",
     "md5Checksum",
     "driveId",
+    "permissions(id,type,role,emailAddress,domain,displayName,"
+    "expirationTime,deleted,permissionDetails(permissionType,role,inherited,inheritedFrom))",
 ])
+
+
+def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+    """Parse ISO datetime string from Drive API."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 
@@ -102,6 +116,7 @@ class DriveIndexer:
         self,
         drive_service: DriveService,
         checkpoint_store: CheckpointStore,
+        metadata_store: Optional["SQLiteMetadataStore"] = None,
         page_size: int = 100,
         on_file: Optional[Callable[[dict], None]] = None,
         verbose: bool = False,
@@ -111,12 +126,14 @@ class DriveIndexer:
         Args:
             drive_service: Authenticated Drive API service.
             checkpoint_store: Store for checkpoint state.
+            metadata_store: Optional store for persisting file metadata.
             page_size: Number of files per API request (1-1000).
             on_file: Callback invoked for each file discovered.
             verbose: Whether to log progress messages.
         """
         self.drive = drive_service
         self.checkpoint = checkpoint_store
+        self.metadata_store = metadata_store
         self.page_size = min(max(page_size, 1), 1000)
         self.on_file = on_file
         self.verbose = verbose
@@ -193,6 +210,33 @@ class DriveIndexer:
                     # Invoke callback
                     if self.on_file:
                         self.on_file(file_item)
+
+                    # Store file metadata with permissions
+                    if self.metadata_store:
+                        self.metadata_store.upsert_file_with_permissions(
+                            file_id=file_item["id"],
+                            metadata={
+                                "name": file_item.get("name", ""),
+                                "mime_type": file_item.get("mimeType", ""),
+                                "path": file_path,
+                                "parent_id": (file_item.get("parents") or [None])[0],
+                                "drive_id": file_item.get("driveId"),
+                                "size_bytes": (
+                                    int(file_item["size"])
+                                    if file_item.get("size")
+                                    else None
+                                ),
+                                "created_time": _parse_datetime(
+                                    file_item.get("createdTime")
+                                ),
+                                "modified_time": _parse_datetime(
+                                    file_item.get("modifiedTime")
+                                ),
+                                "md5_checksum": file_item.get("md5Checksum"),
+                                "web_view_link": file_item.get("webViewLink"),
+                            },
+                            permissions=file_item.get("permissions", []),
+                        )
 
                     # Queue child folders
                     if file_item["mimeType"] == FOLDER_MIME_TYPE:

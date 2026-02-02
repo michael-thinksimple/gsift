@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-01)
 
 **Core value:** AI agents can find relevant files in Google Drive with semantic search, respecting the authenticated user's permissions.
-**Current focus:** Phase 4 - Embeddings (complete)
+**Current focus:** Phase 4 - Embeddings (gap closure complete)
 
 ## Current Position
 
 Phase: 4 of 8 (Embeddings)
-Plan: 2 of 2 in current phase
+Plan: 3 of 3 in current phase (gap closure)
 Status: Phase complete
-Last activity: 2026-02-02 - Completed 04-02-PLAN.md (Embedding Service)
+Last activity: 2026-02-02 - Completed 04-03-PLAN.md (Hash-Based Change Detection Fix)
 
 Progress: [█████░░░░░] 50%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 10
+- Total plans completed: 11
 - Average duration: 3.4 min
-- Total execution time: 34 min
+- Total execution time: 37 min
 
 **By Phase:**
 
@@ -30,10 +30,10 @@ Progress: [█████░░░░░] 50%
 | 01-foundation | 2 | 7 min | 3.5 min |
 | 02-drive-crawler | 3 | 11 min | 3.7 min |
 | 03-content-extraction | 3 | 9 min | 3 min |
-| 04-embeddings | 2 | 7 min | 3.5 min |
+| 04-embeddings | 3 | 10 min | 3.3 min |
 
 **Recent Trend:**
-- Last 5 plans: 03-01 (3 min), 03-02 (3 min), 03-03 (3 min), 04-01 (3 min), 04-02 (4 min)
+- Last 5 plans: 03-02 (3 min), 03-03 (3 min), 04-01 (3 min), 04-02 (4 min), 04-03 (3 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -76,6 +76,7 @@ Recent decisions affecting current work:
 | 04-02 | Compose text as path+name+summary | Full path for context per CONTEXT.md |
 | 04-02 | Dimension validation before embedding | Prevents cryptic ChromaDB errors on model change |
 | 04-02 | Lazy model loading | Defer ~90MB download until first use |
+| 04-03 | File.processing_status relationship name | Matches CLI usage pattern |
 
 ### Pending Todos
 
@@ -88,5 +89,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-02
-Stopped at: Completed 04-02-PLAN.md (Phase 4 complete)
+Stopped at: Completed 04-03-PLAN.md (Phase 4 gap closure complete)
 Resume file: None

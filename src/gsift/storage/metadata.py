@@ -412,6 +412,56 @@ class SQLiteMetadataStore:
 
             session.commit()
 
+    def get_status_stats(self) -> dict:
+        """Get aggregated index statistics for status command.
+
+        Returns:
+            Dictionary with counts and timestamps:
+            - files_indexed: Total files in database
+            - files_extracted: Files with extraction completed
+            - files_summarized: Files with summary completed
+            - files_embedded: Files with embedding completed
+            - files_failed: Files with any failed status
+            - last_crawl_time: ISO timestamp of most recent indexed_at
+            - last_process_time: ISO timestamp of most recent processing attempt
+        """
+        from sqlalchemy import func, case
+
+        with Session(self.engine) as session:
+            # Total file count
+            file_count = session.query(func.count(File.file_id)).scalar() or 0
+
+            # Processing status counts using outerjoin
+            status_query = session.query(
+                func.count(case((ProcessingStatus.extraction_status == "completed", 1))),
+                func.count(case((ProcessingStatus.summary_status == "completed", 1))),
+                func.count(case((ProcessingStatus.embedding_status == "completed", 1))),
+                # Count files with ANY failed status
+                func.count(case(
+                    (ProcessingStatus.extraction_status == "failed", 1),
+                )) + func.count(case(
+                    (ProcessingStatus.summary_status == "failed", 1),
+                )) + func.count(case(
+                    (ProcessingStatus.embedding_status == "failed", 1),
+                )),
+            ).select_from(File).outerjoin(ProcessingStatus).first()
+
+            # Get timestamps
+            last_indexed = session.query(func.max(File.indexed_at)).scalar()
+            last_processed = session.query(
+                func.max(ProcessingStatus.last_attempt)
+            ).scalar()
+
+            return {
+                "files_indexed": file_count,
+                "files_extracted": status_query[0] or 0 if status_query else 0,
+                "files_summarized": status_query[1] or 0 if status_query else 0,
+                "files_embedded": status_query[2] or 0 if status_query else 0,
+                "files_failed": status_query[3] or 0 if status_query else 0,
+                "last_crawl_time": last_indexed.isoformat() if last_indexed else None,
+                "last_process_time": last_processed.isoformat() if last_processed else None,
+            }
+
     def close(self) -> None:
         """Clean up resources (dispose of engine).
 

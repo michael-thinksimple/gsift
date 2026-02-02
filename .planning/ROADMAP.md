@@ -16,7 +16,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Drive Crawler** - Service account auth, metadata crawling, permission capture
 - [x] **Phase 3: Content Extraction** - Text extraction from Google Docs, PDF, DOCX
 - [x] **Phase 4: Embeddings** - Vector generation and ChromaDB storage
-- [ ] **Phase 5: Search Core** - OAuth auth, semantic search, permission filtering
+- [x] **Phase 5: Search Core** - OAuth auth, semantic search, permission filtering
 - [ ] **Phase 6: CLI & Output** - Full CLI commands, JSON output, pagination
 - [ ] **Phase 7: Media Processing** - Image descriptions, video transcription, LLM summaries
 - [ ] **Phase 8: Incremental Sync** - Changes API integration, delta updates
@@ -106,7 +106,7 @@ Plans:
 Plans:
 - [x] 05-01-PLAN.md — OAuth authentication module with token management and user identity extraction
 - [x] 05-02-PLAN.md — Search engine core with query parsing, permission filtering, and relevance scoring
-- [ ] 05-03-PLAN.md — CLI integration for auth and search commands
+- [x] 05-03-PLAN.md — CLI integration for auth and search commands
 
 ### Phase 6: CLI & Output
 **Goal**: Complete CLI interface with JSON output for LLM/agent consumption
@@ -166,7 +166,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
 | 3. Content Extraction | 3/3 | Complete | 2026-02-02 |
 | 4. Embeddings | 3/3 | Complete | 2026-02-02 |
-| 5. Search Core | 2/3 | In progress | - |
+| 5. Search Core | 3/3 | Complete | 2026-02-02 |
 | 6. CLI & Output | 0/2 | Not started | - |
 | 7. Media Processing | 0/2 | Not started | - |
 | 8. Incremental Sync | 0/2 | Not started | - |

@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 5 of 8 (Search Core)
-Plan: 2 of 3 in current phase
-Status: In progress
-Last activity: 2026-02-02 - Completed 05-02-PLAN.md (Search Engine Core)
+Plan: 3 of 3 in current phase
+Status: Phase complete
+Last activity: 2026-02-02 - Completed 05-03-PLAN.md (CLI Commands for Auth and Search)
 
-Progress: [██████░░░░] 60%
+Progress: [████████░░] 74%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 13
+- Total plans completed: 14
 - Average duration: 3.1 min
-- Total execution time: 40 min
+- Total execution time: 43 min
 
 **By Phase:**
 
@@ -31,10 +31,10 @@ Progress: [██████░░░░] 60%
 | 02-drive-crawler | 3 | 11 min | 3.7 min |
 | 03-content-extraction | 3 | 9 min | 3 min |
 | 04-embeddings | 3 | 10 min | 3.3 min |
-| 05-search-core | 2 | 3 min | 1.5 min |
+| 05-search-core | 3 | 6 min | 2 min |
 
 **Recent Trend:**
-- Last 5 plans: 04-01 (3 min), 04-02 (4 min), 04-03 (3 min), 05-01 (1 min), 05-02 (2 min)
+- Last 5 plans: 04-02 (4 min), 04-03 (3 min), 05-01 (1 min), 05-02 (2 min), 05-03 (3 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -84,6 +84,8 @@ Recent decisions affecting current work:
 | 05-02 | Inline filter syntax with quoted values | Support spaces in folder names |
 | 05-02 | Case-insensitive email/domain matching | Standard practice for identity comparison |
 | 05-02 | Fetch 3x limit from ChromaDB | Account for permission filtering reducing results |
+| 05-03 | auth_app as Typer subcommand group | Keeps auth commands organized under gsift auth |
+| 05-03 | Authentication check before search | Ensures permission filtering works correctly |
 
 ### Pending Todos
 
@@ -95,6 +97,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-02T19:53:46Z
-Stopped at: Completed 05-02-PLAN.md (Search Engine Core)
+Last session: 2026-02-02T19:59:20Z
+Stopped at: Completed 05-03-PLAN.md (CLI Commands for Auth and Search) - Phase 5 complete
 Resume file: None

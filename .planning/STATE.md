@@ -10,28 +10,29 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 2 of 8 (Drive Crawler)
-Plan: 0 of 3 in current phase
-Status: Ready to plan
-Last activity: 2026-02-02 — Completed Phase 1 Foundation (verified)
+Plan: 1 of 3 in current phase
+Status: In progress
+Last activity: 2026-02-02 - Completed 02-01-PLAN.md (Drive API Client)
 
-Progress: [█░░░░░░░░░] 12%
+Progress: [██░░░░░░░░] 18%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 2
-- Average duration: 3.5 min
-- Total execution time: 7 min
+- Total plans completed: 3
+- Average duration: 3.7 min
+- Total execution time: 11 min
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-foundation | 2 | 7 min | 3.5 min |
+| 02-drive-crawler | 1 | 4 min | 4 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-01 (4 min), 01-02 (3 min)
-- Trend: Improving
+- Last 5 plans: 01-01 (4 min), 01-02 (3 min), 02-01 (4 min)
+- Trend: Stable
 
 *Updated after each plan completion*
 
@@ -50,6 +51,9 @@ Recent decisions affecting current work:
 | 01-02 | session.merge() for upsert | Cleaner than check-then-insert/update |
 | 01-02 | ChromaDB cosine similarity | Standard metric for embeddings |
 | 01-02 | GsiftError dataclass | Simple error structure without Pydantic overhead |
+| 02-01 | Drive read-only scope | Principle of least privilege for indexing |
+| 02-01 | 25+ char ID validation | Matches actual Google Drive ID format |
+| 02-01 | Field validator for paths | Ergonomic YAML config (strings or objects) |
 
 ### Pending Todos
 
@@ -62,5 +66,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-02
-Stopped at: Phase 1 complete, ready for Phase 2 planning
+Stopped at: Completed 02-01-PLAN.md
 Resume file: None

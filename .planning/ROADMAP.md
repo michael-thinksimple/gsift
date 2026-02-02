@@ -83,11 +83,12 @@ Plans:
   2. Embeddings stored in ChromaDB with file references
   3. Processing state tracked (pending, processed, failed)
   4. Batch processing works with progress tracking
-**Plans**: 2 plans
+**Plans**: 3 plans
 
 Plans:
-- [ ] 04-01-PLAN.md — EmbeddingConfig, schema extensions, metadata query methods
-- [ ] 04-02-PLAN.md — EmbeddingService, CLI integration (process --embed, embed command)
+- [x] 04-01-PLAN.md — EmbeddingConfig, schema extensions, metadata query methods
+- [x] 04-02-PLAN.md — EmbeddingService, CLI integration (process --embed, embed command)
+- [ ] 04-03-PLAN.md — Gap closure: fix hash-based change detection (relationship name, process --embed hash passing)
 
 ### Phase 5: Search Core
 **Goal**: OAuth-authenticated users can perform semantic search with permission filtering
@@ -164,7 +165,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 1. Foundation | 2/2 | Complete | 2026-02-02 |
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
 | 3. Content Extraction | 3/3 | Complete | 2026-02-02 |
-| 4. Embeddings | 0/2 | Planned | - |
+| 4. Embeddings | 2/3 | Gap closure | - |
 | 5. Search Core | 0/3 | Not started | - |
 | 6. CLI & Output | 0/2 | Not started | - |
 | 7. Media Processing | 0/2 | Not started | - |

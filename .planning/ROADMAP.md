@@ -1,8 +1,8 @@
-# Roadmap: sift
+# Roadmap: gsift
 
 ## Overview
 
-Sift is built in two macro-phases: indexing (service account crawls metadata and content, generates embeddings) and search (OAuth user queries with permission filtering). The roadmap follows this dependency chain: foundation and architecture first, then Drive API integration for metadata crawling, content extraction pipeline, embedding generation, OAuth-based search with permission filtering, CLI polish, LLM summarization, and finally incremental sync. Each phase delivers a verifiable capability that builds toward the core value: AI agents finding relevant Drive files with semantic search, respecting user permissions.
+gsift is built in two macro-phases: indexing (service account crawls metadata and content, generates embeddings) and search (OAuth user queries with permission filtering). The roadmap follows this dependency chain: foundation and architecture first, then Drive API integration for metadata crawling, content extraction pipeline, embedding generation, OAuth-based search with permission filtering, CLI polish, LLM summarization, and finally incremental sync. Each phase delivers a verifiable capability that builds toward the core value: AI agents finding relevant Drive files with semantic search, respecting user permissions.
 
 ## Phases
 
@@ -28,16 +28,16 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Depends on**: Nothing (first phase)
 **Requirements**: ARCH-01, ARCH-02, ARCH-03, ARCH-04, CLI-06, CLI-07
 **Success Criteria** (what must be TRUE):
-  1. Python package structure exists with src/sift layout matching architecture spec
+  1. Python package structure exists with src/gsift layout matching architecture spec
   2. Storage interfaces defined (abstract base classes for metadata and vector stores)
   3. SQLite implementation of metadata storage interface exists
   4. ChromaDB implementation of vector storage interface exists
   5. CLI entry point returns proper exit codes (0 success, non-zero failure)
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 01-01: Project scaffolding and package structure
-- [ ] 01-02: Storage layer interfaces and implementations
+- [ ] 01-01-PLAN.md - Package scaffolding, storage interfaces, configuration system
+- [ ] 01-02-PLAN.md - Storage implementations (SQLite, ChromaDB) and CLI entry point
 
 ### Phase 2: Drive Crawler
 **Goal**: Service account can crawl Drive paths and capture file metadata with permissions into SQLite
@@ -110,11 +110,11 @@ Plans:
 **Depends on**: Phase 5
 **Requirements**: CLI-01, CLI-02, CLI-03, CLI-04, CLI-05, OUT-01, OUT-02, OUT-03, OUT-04, OUT-05
 **Success Criteria** (what must be TRUE):
-  1. `sift index <paths>` command crawls specified Drive paths
-  2. `sift process` command generates embeddings for pending files
-  3. `sift search <query>` command returns permission-filtered results
-  4. `sift status` command shows index state and statistics
-  5. `sift auth` command manages OAuth authentication
+  1. `gsift index <paths>` command crawls specified Drive paths
+  2. `gsift process` command generates embeddings for pending files
+  3. `gsift search <query>` command returns permission-filtered results
+  4. `gsift status` command shows index state and statistics
+  5. `gsift auth` command manages OAuth authentication
   6. All commands output JSON with full metadata, summaries, and URLs
   7. Pagination supported (limit/offset)
 **Plans**: TBD
@@ -160,7 +160,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation | 0/2 | Not started | - |
+| 1. Foundation | 0/2 | Planned | - |
 | 2. Drive Crawler | 0/3 | Not started | - |
 | 3. Content Extraction | 0/2 | Not started | - |
 | 4. Embeddings | 0/2 | Not started | - |
@@ -171,4 +171,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 
 ---
 *Roadmap created: 2026-02-01*
+*Phase 1 planned: 2026-02-02*
 *Total phases: 8 | Total plans: 18 | Requirements: 37/37 mapped*

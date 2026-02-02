@@ -4,13 +4,32 @@ This module provides the SQLite implementation of the MetadataStore protocol
 using SQLAlchemy 2.0 ORM patterns.
 """
 
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from gsift.storage.models import Base, File, ProcessingStatus
+from gsift.storage.models import Base, File, Permission, ProcessingStatus
+
+
+def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+    """Parse ISO datetime string from Drive API.
+
+    Args:
+        value: ISO format datetime string or None.
+
+    Returns:
+        Parsed datetime or None.
+    """
+    if not value:
+        return None
+    try:
+        # Handle both formats: with and without microseconds
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 class SQLiteMetadataStore:
@@ -121,6 +140,108 @@ class SQLiteMetadataStore:
             if file_obj:
                 session.delete(file_obj)
                 session.commit()
+
+    def upsert_file_with_permissions(
+        self,
+        file_id: str,
+        metadata: dict,
+        permissions: list[dict],
+    ) -> None:
+        """Insert or update file with its permissions atomically.
+
+        Replaces all existing permissions for the file with new ones.
+        This ensures permission changes are captured on re-crawl.
+
+        Args:
+            file_id: The Google Drive file ID.
+            metadata: Dictionary of file metadata fields.
+            permissions: List of permission dictionaries from Drive API.
+        """
+        with Session(self.engine) as session:
+            # Upsert file
+            file_data = {"file_id": file_id, **metadata}
+            file_obj = File(**file_data)
+            file_obj = session.merge(file_obj)
+
+            # Delete existing permissions (replaced with fresh data)
+            session.query(Permission).filter(
+                Permission.file_id == file_id
+            ).delete()
+
+            # Insert new permissions
+            for perm in permissions:
+                # Extract inheritance info from permissionDetails if present
+                inherited = False
+                inherited_from = None
+                perm_details = perm.get("permissionDetails", [])
+                for detail in perm_details:
+                    if detail.get("inherited"):
+                        inherited = True
+                        inherited_from = detail.get("inheritedFrom")
+                        break
+
+                perm_obj = Permission(
+                    file_id=file_id,
+                    permission_id=perm.get("id", ""),
+                    type=perm.get("type", "unknown"),
+                    role=perm.get("role", "reader"),
+                    email_address=perm.get("emailAddress"),
+                    domain=perm.get("domain"),
+                    display_name=perm.get("displayName"),
+                    inherited=inherited,
+                    inherited_from=inherited_from,
+                    expiration_time=_parse_datetime(perm.get("expirationTime")),
+                    deleted=perm.get("deleted", False),
+                )
+                session.add(perm_obj)
+
+            session.commit()
+
+    def get_file_with_permissions(self, file_id: str) -> Optional[dict]:
+        """Retrieve file metadata with permissions.
+
+        Args:
+            file_id: The Google Drive file ID.
+
+        Returns:
+            Dictionary with file metadata and 'permissions' list, or None.
+        """
+        with Session(self.engine) as session:
+            stmt = select(File).where(File.file_id == file_id)
+            result = session.scalars(stmt).first()
+            if not result:
+                return None
+
+            file_dict = {
+                "file_id": result.file_id,
+                "name": result.name,
+                "mime_type": result.mime_type,
+                "path": result.path,
+                "parent_id": result.parent_id,
+                "drive_id": result.drive_id,
+                "size_bytes": result.size_bytes,
+                "created_time": result.created_time,
+                "modified_time": result.modified_time,
+                "md5_checksum": result.md5_checksum,
+                "web_view_link": result.web_view_link,
+                "indexed_at": result.indexed_at,
+                "permissions": [
+                    {
+                        "permission_id": p.permission_id,
+                        "type": p.type,
+                        "role": p.role,
+                        "email_address": p.email_address,
+                        "domain": p.domain,
+                        "display_name": p.display_name,
+                        "inherited": p.inherited,
+                        "inherited_from": p.inherited_from,
+                        "expiration_time": p.expiration_time,
+                        "deleted": p.deleted,
+                    }
+                    for p in result.permissions
+                ],
+            }
+            return file_dict
 
     def close(self) -> None:
         """Clean up resources (dispose of engine).

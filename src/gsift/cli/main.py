@@ -9,6 +9,7 @@ This module provides the main Typer CLI application with:
 
 import json
 import sys
+from pathlib import Path
 from typing import Any, Optional
 
 import typer
@@ -24,6 +25,9 @@ app = typer.Typer(
     add_completion=True,
     pretty_exceptions_show_locals=False,  # Don't leak sensitive data
 )
+
+auth_app = typer.Typer(help="Authentication commands")
+app.add_typer(auth_app, name="auth")
 
 
 # Context key for storing CLI state
@@ -661,6 +665,137 @@ def embed(
         error = GsiftError(code="EMBED_ERROR", message=f"Embedding failed: {e}")
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
+
+
+@auth_app.callback(invoke_without_command=True)
+def auth_status(ctx: typer.Context) -> None:
+    """Show current authentication status.
+
+    When called without subcommand (just 'gsift auth'), displays
+    the currently authenticated user's email or indicates not authenticated.
+    """
+    from gsift.auth import OAuthManager
+
+    # Skip if subcommand invoked
+    if ctx.invoked_subcommand is not None:
+        return
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+    config = cli_ctx.get("config")
+
+    # Get profile config for client secrets path
+    profile_config = config.profiles.get(profile_name)
+    client_secrets_path = None
+    if profile_config and profile_config.oauth_client_secret:
+        client_secrets_path = Path(profile_config.oauth_client_secret)
+
+    oauth = OAuthManager(profile_name, client_secrets_path)
+
+    if oauth.is_authenticated:
+        identity = oauth.get_user_identity()
+        if json_output:
+            typer.echo(json.dumps({
+                "authenticated": True,
+                "email": identity.get("email") if identity else None,
+                "name": identity.get("name") if identity else None,
+                "profile": profile_name,
+            }))
+        else:
+            email = identity.get("email") if identity else "unknown"
+            typer.echo(f"Authenticated as: {email}")
+    else:
+        if json_output:
+            typer.echo(json.dumps({
+                "authenticated": False,
+                "profile": profile_name,
+            }))
+        else:
+            typer.echo("Not authenticated. Run 'gsift auth login' to authenticate.")
+
+
+@auth_app.command()
+def login(ctx: typer.Context) -> None:
+    """Authenticate via OAuth (opens browser)."""
+    from gsift.auth import OAuthManager
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+    config = cli_ctx.get("config")
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found in config",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Check client secrets path
+    if not profile_config.oauth_client_secret:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"No oauth_client_secret configured for profile '{profile_name}'",
+            details={"hint": "Add oauth_client_secret path to your config.yaml profile"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    client_secrets_path = Path(profile_config.oauth_client_secret)
+    oauth = OAuthManager(profile_name, client_secrets_path)
+
+    try:
+        oauth.login()
+        identity = oauth.get_user_identity()
+        email = identity.get("email") if identity else "unknown"
+
+        if json_output:
+            typer.echo(json.dumps({
+                "status": "success",
+                "email": email,
+                "profile": profile_name,
+            }))
+        else:
+            typer.echo(f"Successfully authenticated as: {email}")
+
+        raise typer.Exit(code=0)
+
+    except FileNotFoundError as e:
+        error = GsiftError(code="FILE_NOT_FOUND", message=str(e))
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(code="AUTH_ERROR", message=f"Authentication failed: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
+@auth_app.command()
+def logout(ctx: typer.Context) -> None:
+    """Remove stored authentication credentials."""
+    from gsift.auth import OAuthManager
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+
+    oauth = OAuthManager(profile_name)
+    oauth.logout()
+
+    if json_output:
+        typer.echo(json.dumps({
+            "status": "success",
+            "profile": profile_name,
+        }))
+    else:
+        typer.echo("Logged out successfully.")
+
+    raise typer.Exit(code=0)
 
 
 def cli() -> None:

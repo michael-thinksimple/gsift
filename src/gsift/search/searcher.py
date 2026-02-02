@@ -90,7 +90,8 @@ class Searcher:
         self,
         query: str,
         user_email: str,
-        limit: int = 10,
+        limit: int = 25,
+        offset: int = 0,
         folder: Optional[str] = None,
         include_summary: bool = False,
         filters: Optional[dict[str, str]] = None,
@@ -100,7 +101,8 @@ class Searcher:
         Args:
             query: Natural language search query (may include inline filters)
             user_email: Authenticated user's email for permission filtering
-            limit: Maximum results to return (default 10 per CONTEXT.md)
+            limit: Maximum results to return (default 25)
+            offset: Number of results to skip (default 0 for first page)
             folder: Optional folder path prefix for scoped search
             include_summary: Include summary in results
             filters: Additional metadata filters (type, owner, etc.)
@@ -121,7 +123,7 @@ class Searcher:
         # Handle filter-only search (empty semantic query)
         if not parsed.text.strip():
             return self._filter_only_search(
-                user_email, limit, combined_filters, include_summary
+                user_email, limit, offset, combined_filters, include_summary
             )
 
         # Generate query embedding
@@ -133,16 +135,16 @@ class Searcher:
         # Build ChromaDB where clause
         where = self._build_where_clause(combined_filters)
 
-        # Query ChromaDB (fetch extra for permission filtering)
+        # Query ChromaDB (fetch extra for permission filtering and offset)
         vector_results = self.vector_store.query(
             embedding=query_embedding,
-            n_results=limit * 3,  # Fetch extra to account for permission filtering
+            n_results=(limit + offset) * 3,  # Fetch extra to account for permission filtering and offset
             where=where,
         )
 
         # Filter by permissions and enrich with metadata
         return self._process_results(
-            vector_results, user_email, limit, include_summary
+            vector_results, user_email, limit, offset, include_summary
         )
 
     def _process_results(
@@ -150,11 +152,13 @@ class Searcher:
         vector_results: list[dict],
         user_email: str,
         limit: int,
+        offset: int,
         include_summary: bool,
     ) -> list[SearchResult]:
         """Process vector results with permission filtering and enrichment."""
         results: list[SearchResult] = []
         user_domain = extract_user_domain(user_email)
+        skipped = 0  # Track skipped results for offset
 
         for vr in vector_results:
             file_id = vr["file_id"]
@@ -168,6 +172,11 @@ class Searcher:
             # Permission check
             permissions = file_data.get("permissions", [])
             if not can_access_file(user_email, user_domain, permissions):
+                continue
+
+            # Handle offset - skip first N valid results
+            if skipped < offset:
+                skipped += 1
                 continue
 
             # Build result
@@ -190,6 +199,7 @@ class Searcher:
         self,
         user_email: str,
         limit: int,
+        offset: int,
         filters: dict[str, str],
         include_summary: bool,
     ) -> list[SearchResult]:
@@ -204,13 +214,13 @@ class Searcher:
         # Get all matching vectors (use a larger limit since no semantic ranking)
         vector_results = self.vector_store.query(
             embedding=[0.0] * self.embedding_service.dimensions,  # Dummy embedding
-            n_results=limit * 5,
+            n_results=(limit + offset) * 5,
             where=where,
         )
 
         # Process with permission filtering
         results = self._process_results(
-            vector_results, user_email, limit, include_summary
+            vector_results, user_email, limit, offset, include_summary
         )
 
         # For filter-only, set score to 1.0 (all equally relevant)

@@ -183,7 +183,7 @@ class EmbeddingService:
                         file_id=file_id,
                         embedding=[],
                         content_hash="",
-                                success=False,
+                        success=False,
                         error="Empty summary",
                     )
                 )

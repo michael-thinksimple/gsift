@@ -225,6 +225,7 @@ class SQLiteMetadataStore:
                 "md5_checksum": result.md5_checksum,
                 "web_view_link": result.web_view_link,
                 "indexed_at": result.indexed_at,
+                "summary": result.summary,
                 "permissions": [
                     {
                         "permission_id": p.permission_id,

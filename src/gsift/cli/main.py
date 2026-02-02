@@ -490,14 +490,15 @@ def process(
 
         # Output results
         if json_output:
-            typer.echo(
-                json.dumps(
-                    {
-                        "status": "complete" if stats["failed"] == 0 else "partial",
-                        **stats,
-                    }
-                )
-            )
+            typer.echo(json.dumps({
+                "status": "success" if stats["failed"] == 0 else "partial",
+                "processed": stats["processed"],
+                "extracted": stats["extracted"],
+                "summarized": stats["summarized"],
+                "embedded": stats["embedded"],
+                "skipped": stats["skipped"],
+                "failed": stats["failed"],
+            }, indent=2))
         elif verbose:
             embed_msg = f", {stats['embedded']} embedded" if embed else ""
             typer.echo(
@@ -656,14 +657,12 @@ def embed(
 
         # Output results
         if json_output:
-            typer.echo(
-                json.dumps(
-                    {
-                        "status": "complete" if stats["failed"] == 0 else "partial",
-                        **stats,
-                    }
-                )
-            )
+            typer.echo(json.dumps({
+                "status": "success" if stats["failed"] == 0 else "partial",
+                "embedded": stats["embedded"],
+                "skipped": stats["skipped"],
+                "failed": stats["failed"],
+            }, indent=2))
         elif verbose:
             typer.echo(
                 f"Embed complete: {stats['embedded']} embedded, "

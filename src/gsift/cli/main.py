@@ -16,7 +16,7 @@ from typing import Any, Optional
 import typer
 
 from gsift import __version__
-from gsift.cli.errors import GsiftError, format_error, handle_exception
+from gsift.cli.errors import GsiftError, format_error, format_response, handle_exception
 from gsift.core import load_config
 
 
@@ -1037,7 +1037,10 @@ def search(
     ctx: typer.Context,
     query: str = typer.Argument(..., help="Search query (natural language)"),
     limit: int = typer.Option(
-        10, "--limit", "-n", help="Maximum results to return"
+        25, "--limit", "-n", help="Maximum results to return"
+    ),
+    offset: int = typer.Option(
+        0, "--offset", help="Skip first N results (for pagination)"
     ),
     folder: Optional[str] = typer.Option(
         None, "--folder", "-f", help="Limit search to folder path"
@@ -1144,31 +1147,40 @@ def search(
             query=query,
             user_email=user_email,
             limit=limit,
+            offset=offset,
             folder=folder,
             include_summary=include_summary,
             filters=filters if filters else None,
         )
 
+        # Get total count for pagination info
+        # Note: This is approximate - actual filtered count may differ due to permissions
+        try:
+            total_count = vector_store.collection.count()
+        except Exception:
+            total_count = len(results)
+
         # Output results
         if json_output:
-            output = {
-                "query": query,
-                "user": user_email,
-                "count": len(results),
-                "results": [
-                    {
-                        "file_id": r.file_id,
-                        "name": r.name,
-                        "path": r.path,
-                        "mime_type": r.mime_type,
-                        "web_view_link": r.web_view_link,
-                        "score": round(r.score, 4),
-                        **({"summary": r.summary} if r.summary else {}),
-                    }
-                    for r in results
-                ],
-            }
-            typer.echo(json.dumps(output, indent=2))
+            result_dicts = [
+                {
+                    "file_id": r.file_id,
+                    "name": r.name,
+                    "path": r.path,
+                    "mime_type": r.mime_type,
+                    "web_view_link": r.web_view_link,
+                    "score": round(r.score, 4),
+                    **({"summary": r.summary} if r.summary else {}),
+                }
+                for r in results
+            ]
+            typer.echo(format_response(
+                result_dicts,
+                query=query,
+                total_count=total_count,
+                offset=offset,
+                extra={"user": user_email},
+            ))
         else:
             if not results:
                 typer.echo("No results found.")

@@ -31,6 +31,7 @@ class File(Base):
     mime_type: Mapped[str] = mapped_column(String(127))
     path: Mapped[str] = mapped_column(Text)
     parent_id: Mapped[Optional[str]] = mapped_column(String(44), nullable=True)
+    drive_id: Mapped[Optional[str]] = mapped_column(String(44), nullable=True)
     size_bytes: Mapped[Optional[int]] = mapped_column(nullable=True)
     created_time: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     modified_time: Mapped[Optional[datetime]] = mapped_column(nullable=True)
@@ -51,6 +52,11 @@ class Permission(Base):
     """Model for storing file permission information.
 
     Tracks who has access to each file (user, group, domain, or anyone).
+    Captures full permission metadata including:
+    - "anyone with link" shares (type="anyone")
+    - "anyone in domain" shares (type="domain")
+    - Inherited permissions from parent folders (inherited=True)
+    - Time-limited shares (expiration_time)
     """
 
     __tablename__ = "permissions"
@@ -64,6 +70,11 @@ class Permission(Base):
     role: Mapped[str] = mapped_column(String(16))  # owner, writer, reader
     email_address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     domain: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    inherited: Mapped[bool] = mapped_column(default=False)
+    inherited_from: Mapped[Optional[str]] = mapped_column(String(44), nullable=True)
+    expiration_time: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    deleted: Mapped[bool] = mapped_column(default=False)
 
     # Relationship back to File
     file: Mapped["File"] = relationship(back_populates="permissions")

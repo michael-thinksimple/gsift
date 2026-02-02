@@ -38,6 +38,7 @@ class File(Base):
     md5_checksum: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     web_view_link: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     indexed_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+    summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships
     permissions: Mapped[List["Permission"]] = relationship(
@@ -85,6 +86,19 @@ class ProcessingStatus(Base):
 
     Used to track which files have been processed for embedding generation,
     including retry tracking for failed attempts.
+
+    Status values:
+    - status: Overall processing state (pending, completed, failed)
+    - extraction_status: Content extraction state
+        - pending: Not yet extracted
+        - completed: Text successfully extracted
+        - failed: Extraction error occurred
+        - unsupported: MIME type not supported for extraction
+        - skipped: Skipped (e.g., password protected)
+    - summary_status: LLM summarization state
+        - pending: Not yet summarized
+        - completed: Summary generated
+        - failed: LLM error occurred
     """
 
     __tablename__ = "processing_status"
@@ -92,11 +106,20 @@ class ProcessingStatus(Base):
     file_id: Mapped[str] = mapped_column(
         ForeignKey("files.file_id", ondelete="CASCADE"), primary_key=True
     )
+    # Overall processing status (backward compatible)
     status: Mapped[str] = mapped_column(String(16), default="pending")
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(default=0)
     last_attempt: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     processed_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    # Extraction status tracking
+    extraction_status: Mapped[str] = mapped_column(String(16), default="pending")
+    extraction_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Summary status tracking
+    summary_status: Mapped[str] = mapped_column(String(16), default="pending")
+    summary_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationship back to File
     file: Mapped["File"] = relationship(back_populates="status")

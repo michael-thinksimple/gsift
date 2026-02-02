@@ -20,12 +20,16 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-    "sqlalchemy>=2.0.40",
     "chromadb>=1.4.0",
-    "typer[all]>=0.21.0",
+    "google-api-python-client>=2.180.0",
+    "google-auth>=2.0.0",
+    "google-auth-httplib2>=0.1.0",
     "platformdirs>=4.5.0",
-    "pyyaml>=6.0",
     "pydantic>=2.10.0",
+    "pyyaml>=6.0",
+    "sqlalchemy>=2.0.40",
+    "tenacity>=8.0.0",
+    "typer[all]>=0.21.0",
 ]
 
 [project.optional-dependencies]

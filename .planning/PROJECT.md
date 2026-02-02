@@ -1,4 +1,4 @@
-# sift
+# gsift
 
 ## What This Is
 
@@ -57,6 +57,9 @@ AI agents can find relevant files in Google Drive with semantic search, respecti
 | OAuth for search identity | User authenticates as themselves, permissions filtered naturally | — Pending |
 | JSON output for CLI | Designed for LLM/agent consumption, not human-first | — Pending |
 | Hostable architecture | Design core as library from start; enables future API server without refactoring | — Pending |
+| Package name: gsift | 'sift' taken on PyPI; 'gsift' available and consistent across package/CLI/import | ✓ Good |
+| XDG directory layout | Config in ~/.config/gsift/, data in ~/.local/share/gsift/; clean, standard | ✓ Good |
+| Profile-based multi-index | Support multiple indexes via --profile flag; require_profile config for strict mode | ✓ Good |
 
 ---
-*Last updated: 2026-02-01 after initialization*
+*Last updated: 2026-02-01 after Phase 1 context gathering*

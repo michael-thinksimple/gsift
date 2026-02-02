@@ -263,11 +263,15 @@ def process(
     file_id: Optional[str] = typer.Option(
         None, "--file-id", help="Process specific file by ID"
     ),
+    embed: bool = typer.Option(
+        False, "--embed", help="Also generate embeddings after summarization"
+    ),
 ) -> None:
     """Extract content and generate summaries for indexed files.
 
     Processes files that have been indexed but not yet extracted/summarized.
     Use --retry-failed to re-attempt previously failed files.
+    Use --embed to also generate embeddings for semantic search.
     """
     import logging
 
@@ -324,6 +328,19 @@ def process(
         binary_extractor = BinaryExtractor(drive)
         summarizer = Summarizer(profile_config.llm)
 
+        # Set up embedding service if --embed flag is set
+        embedder = None
+        vector_store = None
+        if embed:
+            from gsift.embedding import EmbeddingService
+            from gsift.storage.vectors import ChromaVectorStore
+
+            embedder = EmbeddingService(profile_config.embedding)
+            vector_store = ChromaVectorStore(data_dir)
+            vector_store.initialize()
+            # Validate dimensions before processing
+            vector_store.validate_dimensions(embedder.dimensions)
+
         # Get files to process
         file_ids = [file_id] if file_id else None
         files = metadata_store.get_files_for_processing(
@@ -339,7 +356,7 @@ def process(
             raise typer.Exit(code=0)
 
         # Process each file
-        stats = {"processed": 0, "extracted": 0, "summarized": 0, "failed": 0}
+        stats = {"processed": 0, "extracted": 0, "summarized": 0, "embedded": 0, "failed": 0}
 
         for file in files:
             if verbose:
@@ -403,6 +420,36 @@ def process(
                     logger.warning(f"Summarization failed: {summary_result.error}")
                 continue
 
+            # Generate embedding if --embed flag is set
+            if embed and embedder and vector_store:
+                embed_result = embedder.embed_one(
+                    file_id=file.file_id,
+                    path=file.path or "",
+                    name=file.name,
+                    summary=summary_result.summary,
+                )
+
+                if embed_result.success:
+                    vector_store.add(
+                        file_id=file.file_id,
+                        embedding=embed_result.embedding,
+                        metadata={"path": file.path or "", "name": file.name},
+                    )
+                    metadata_store.update_embedding_status(
+                        file.file_id,
+                        embedding_status="completed",
+                        embedding_hash=embed_result.content_hash,
+                    )
+                    stats["embedded"] += 1
+                else:
+                    metadata_store.update_embedding_status(
+                        file.file_id,
+                        embedding_status="failed",
+                        embedding_error=embed_result.error,
+                    )
+                    if verbose:
+                        logger.warning(f"Embedding failed: {embed_result.error}")
+
             stats["processed"] += 1
 
         # Output results
@@ -416,10 +463,11 @@ def process(
                 )
             )
         elif verbose:
+            embed_msg = f", {stats['embedded']} embedded" if embed else ""
             typer.echo(
                 f"Process complete: {stats['processed']} files, "
                 f"{stats['extracted']} extracted, "
-                f"{stats['summarized']} summarized, "
+                f"{stats['summarized']} summarized{embed_msg}, "
                 f"{stats['failed']} failed"
             )
         elif stats["failed"] > 0:
@@ -434,8 +482,173 @@ def process(
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
+    except ValueError as e:
+        # Catch dimension mismatch errors
+        error = GsiftError(code="DIMENSION_ERROR", message=str(e))
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
     except Exception as e:
         error = GsiftError(code="PROCESS_ERROR", message=f"Processing failed: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def embed(
+    ctx: typer.Context,
+    retry_failed: bool = typer.Option(
+        False, "--retry-failed", help="Retry previously failed embeddings"
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="Re-embed all files (ignore hash checks)"
+    ),
+    file_id: Optional[str] = typer.Option(
+        None, "--file-id", help="Embed specific file by ID"
+    ),
+) -> None:
+    """Generate embeddings for summarized files.
+
+    Embeds files that have summaries but haven't been embedded yet.
+    Use --force to re-embed everything regardless of hash.
+    """
+    import logging
+
+    from gsift.core.config import ensure_data_dir
+    from gsift.embedding import EmbeddingService
+    from gsift.storage.metadata import SQLiteMetadataStore
+    from gsift.storage.vectors import ChromaVectorStore
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    verbose = cli_ctx.get("verbose", False)
+    json_output = cli_ctx.get("json_output", False)
+
+    if verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
+    logger = logging.getLogger("gsift.embed")
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        # Set up services
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+        metadata_store = SQLiteMetadataStore(db_path)
+
+        embedder = EmbeddingService(profile_config.embedding)
+        vector_store = ChromaVectorStore(data_dir)
+        vector_store.initialize()
+
+        # Validate dimensions before processing
+        vector_store.validate_dimensions(embedder.dimensions)
+
+        # Get files to embed
+        file_ids = [file_id] if file_id else None
+        files = metadata_store.get_files_for_embedding(
+            retry_failed=retry_failed,
+            force_all=force,
+            file_ids=file_ids,
+        )
+
+        if not files:
+            if json_output:
+                typer.echo(json.dumps({"status": "complete", "embedded": 0}))
+            elif verbose:
+                typer.echo("No files to embed")
+            raise typer.Exit(code=0)
+
+        # Embed each file
+        stats = {"embedded": 0, "skipped": 0, "failed": 0}
+
+        for file in files:
+            if verbose:
+                logger.info(f"Embedding: {file.name}")
+
+            # Get existing hash from processing status (for change detection)
+            existing_hash = None
+            if not force and file.processing_status:
+                existing_hash = file.processing_status.embedding_hash
+
+            embed_result = embedder.embed_one(
+                file_id=file.file_id,
+                path=file.path or "",
+                name=file.name,
+                summary=file.summary,
+                existing_hash=existing_hash,
+            )
+
+            if embed_result.success:
+                vector_store.add(
+                    file_id=file.file_id,
+                    embedding=embed_result.embedding,
+                    metadata={"path": file.path or "", "name": file.name},
+                )
+                metadata_store.update_embedding_status(
+                    file.file_id,
+                    embedding_status="completed",
+                    embedding_hash=embed_result.content_hash,
+                )
+                stats["embedded"] += 1
+                if verbose:
+                    logger.info(f"Embedded: {file.name}")
+            elif embed_result.error and "unchanged" in embed_result.error.lower():
+                stats["skipped"] += 1
+                if verbose:
+                    logger.info(f"Skipped (unchanged): {file.name}")
+            else:
+                metadata_store.update_embedding_status(
+                    file.file_id,
+                    embedding_status="failed",
+                    embedding_error=embed_result.error,
+                )
+                stats["failed"] += 1
+                if verbose:
+                    logger.warning(f"Embedding failed: {embed_result.error}")
+
+        # Output results
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {
+                        "status": "complete" if stats["failed"] == 0 else "partial",
+                        **stats,
+                    }
+                )
+            )
+        elif verbose:
+            typer.echo(
+                f"Embed complete: {stats['embedded']} embedded, "
+                f"{stats['skipped']} skipped, "
+                f"{stats['failed']} failed"
+            )
+        elif stats["failed"] > 0:
+            typer.echo(
+                f"Embedding completed with {stats['failed']} error(s)", err=True
+            )
+
+        raise typer.Exit(code=0 if stats["failed"] == 0 else 1)
+
+    except ValueError as e:
+        # Catch dimension mismatch errors
+        error = GsiftError(code="DIMENSION_ERROR", message=str(e))
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(code="EMBED_ERROR", message=f"Embedding failed: {e}")
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 

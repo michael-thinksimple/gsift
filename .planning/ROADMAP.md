@@ -120,11 +120,12 @@ Plans:
   5. `gsift auth` command manages OAuth authentication
   6. All commands output JSON with full metadata, summaries, and URLs
   7. Pagination supported (limit/offset)
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 06-01: CLI command implementations
-- [ ] 06-02: JSON output formatting and pagination
+- [x] 06-01-PLAN.md - Status and doctor commands with agent-friendly output
+- [x] 06-02-PLAN.md - Agent-friendly JSON envelope with pagination
+- [ ] 06-03-PLAN.md - Gap closure: Add date/size metadata to SearchResult and JSON output
 
 ### Phase 7: Media Processing
 **Goal**: Handle images and videos with vision models
@@ -167,7 +168,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 3. Content Extraction | 3/3 | Complete | 2026-02-02 |
 | 4. Embeddings | 3/3 | Complete | 2026-02-02 |
 | 5. Search Core | 3/3 | Complete | 2026-02-02 |
-| 6. CLI & Output | 0/2 | Not started | - |
+| 6. CLI & Output | 2/3 | In Progress | - |
 | 7. Media Processing | 0/2 | Not started | - |
 | 8. Incremental Sync | 0/2 | Not started | - |
 

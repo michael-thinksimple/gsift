@@ -44,7 +44,7 @@ class File(Base):
     permissions: Mapped[List["Permission"]] = relationship(
         back_populates="file", cascade="all, delete-orphan"
     )
-    status: Mapped[Optional["ProcessingStatus"]] = relationship(
+    processing_status: Mapped[Optional["ProcessingStatus"]] = relationship(
         back_populates="file", cascade="all, delete-orphan", uselist=False
     )
 
@@ -133,7 +133,7 @@ class ProcessingStatus(Base):
     embedding_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     # Relationship back to File
-    file: Mapped["File"] = relationship(back_populates="status")
+    file: Mapped["File"] = relationship(back_populates="processing_status")
 
 
 class CrawlCheckpoint(Base):

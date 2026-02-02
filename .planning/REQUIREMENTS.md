@@ -29,9 +29,9 @@ Requirements for initial release. Each maps to roadmap phases.
 ### Processing
 
 - [x] **PROC-01**: Generate LLM summaries for each file's content
-- [ ] **PROC-02**: Create embeddings from combined path + name + summary
-- [ ] **PROC-03**: Store embeddings in ChromaDB with file references
-- [ ] **PROC-04**: Track processing state (pending, processed, failed)
+- [x] **PROC-02**: Create embeddings from combined path + name + summary
+- [x] **PROC-03**: Store embeddings in ChromaDB with file references
+- [x] **PROC-04**: Track processing state (pending, processed, failed)
 
 ### Search
 
@@ -129,9 +129,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CONT-06 | Phase 7 | Pending |
 | CONT-07 | Phase 7 | Pending |
 | PROC-01 | Phase 3 | Complete |
-| PROC-02 | Phase 4 | Pending |
-| PROC-03 | Phase 4 | Pending |
-| PROC-04 | Phase 4 | Pending |
+| PROC-02 | Phase 4 | Complete |
+| PROC-03 | Phase 4 | Complete |
+| PROC-04 | Phase 4 | Complete |
 | SRCH-01 | Phase 5 | Pending |
 | SRCH-02 | Phase 5 | Pending |
 | SRCH-03 | Phase 5 | Pending |
@@ -163,4 +163,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-02-01*
-*Last updated: 2026-02-02 after Phase 3 completion*
+*Last updated: 2026-02-02 after Phase 4 completion*

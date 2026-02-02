@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Foundation** - Project structure, storage abstractions, core architecture
 - [x] **Phase 2: Drive Crawler** - Service account auth, metadata crawling, permission capture
 - [x] **Phase 3: Content Extraction** - Text extraction from Google Docs, PDF, DOCX
-- [ ] **Phase 4: Embeddings** - Vector generation and ChromaDB storage
+- [x] **Phase 4: Embeddings** - Vector generation and ChromaDB storage
 - [ ] **Phase 5: Search Core** - OAuth auth, semantic search, permission filtering
 - [ ] **Phase 6: CLI & Output** - Full CLI commands, JSON output, pagination
 - [ ] **Phase 7: Media Processing** - Image descriptions, video transcription, LLM summaries
@@ -88,7 +88,7 @@ Plans:
 Plans:
 - [x] 04-01-PLAN.md — EmbeddingConfig, schema extensions, metadata query methods
 - [x] 04-02-PLAN.md — EmbeddingService, CLI integration (process --embed, embed command)
-- [ ] 04-03-PLAN.md — Gap closure: fix hash-based change detection (relationship name, process --embed hash passing)
+- [x] 04-03-PLAN.md — Gap closure: fix hash-based change detection (relationship name, process --embed hash passing)
 
 ### Phase 5: Search Core
 **Goal**: OAuth-authenticated users can perform semantic search with permission filtering
@@ -165,7 +165,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 1. Foundation | 2/2 | Complete | 2026-02-02 |
 | 2. Drive Crawler | 3/3 | Complete | 2026-02-02 |
 | 3. Content Extraction | 3/3 | Complete | 2026-02-02 |
-| 4. Embeddings | 2/3 | Gap closure | - |
+| 4. Embeddings | 3/3 | Complete | 2026-02-02 |
 | 5. Search Core | 0/3 | Not started | - |
 | 6. CLI & Output | 0/2 | Not started | - |
 | 7. Media Processing | 0/2 | Not started | - |

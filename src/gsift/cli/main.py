@@ -356,7 +356,7 @@ def process(
             raise typer.Exit(code=0)
 
         # Process each file
-        stats = {"processed": 0, "extracted": 0, "summarized": 0, "embedded": 0, "failed": 0}
+        stats = {"processed": 0, "extracted": 0, "summarized": 0, "embedded": 0, "skipped": 0, "failed": 0}
 
         for file in files:
             if verbose:
@@ -422,11 +422,17 @@ def process(
 
             # Generate embedding if --embed flag is set
             if embed and embedder and vector_store:
+                # Get existing hash for change detection
+                existing_hash = None
+                if file.processing_status:
+                    existing_hash = file.processing_status.embedding_hash
+
                 embed_result = embedder.embed_one(
                     file_id=file.file_id,
                     path=file.path or "",
                     name=file.name,
                     summary=summary_result.summary,
+                    existing_hash=existing_hash,
                 )
 
                 if embed_result.success:
@@ -441,6 +447,10 @@ def process(
                         embedding_hash=embed_result.content_hash,
                     )
                     stats["embedded"] += 1
+                elif embed_result.error and "unchanged" in embed_result.error.lower():
+                    stats["skipped"] += 1
+                    if verbose:
+                        logger.info(f"Skipped (unchanged): {file.name}")
                 else:
                     metadata_store.update_embedding_status(
                         file.file_id,

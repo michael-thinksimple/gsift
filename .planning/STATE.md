@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 6 of 8 (CLI & Output)
-Plan: 1 of 2 in current phase
-Status: In progress
-Last activity: 2026-02-02 - Completed 06-01-PLAN.md (Status and Doctor Commands)
+Plan: 2 of 2 in current phase
+Status: Phase complete
+Last activity: 2026-02-02 - Completed 06-02-PLAN.md (Agent-Friendly Output)
 
-Progress: [███████░░░] 68%
+Progress: [████████░░] 73%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 15
+- Total plans completed: 16
 - Average duration: 3.1 min
-- Total execution time: 46 min
+- Total execution time: 49 min
 
 **By Phase:**
 
@@ -32,10 +32,10 @@ Progress: [███████░░░] 68%
 | 03-content-extraction | 3 | 9 min | 3 min |
 | 04-embeddings | 3 | 10 min | 3.3 min |
 | 05-search-core | 3 | 6 min | 2 min |
-| 06-cli-output | 1 | 3 min | 3 min |
+| 06-cli-output | 2 | 6 min | 3 min |
 
 **Recent Trend:**
-- Last 5 plans: 04-03 (3 min), 05-01 (1 min), 05-02 (2 min), 05-03 (3 min), 06-01 (3 min)
+- Last 5 plans: 05-01 (1 min), 05-02 (2 min), 05-03 (3 min), 06-01 (3 min), 06-02 (3 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -89,6 +89,10 @@ Recent decisions affecting current work:
 | 05-03 | Authentication check before search | Ensures permission filtering works correctly |
 | 06-01 | HealthCheck dataclass pattern | Structured output for checks enables JSON serialization |
 | 06-01 | Warnings vs failures for missing resources | Missing database/vector store is warn (expected before first run), missing profile is fail (config error) |
+| 06-02 | format_response helper in errors.py | Reusable JSON envelope formatting for consistent output |
+| 06-02 | Offset after permission filtering | Skip valid results only for accurate pagination |
+| 06-02 | Default limit 25 for search | Agent consumption needs more results per request |
+| 06-02 | Approximate total_count from collection | Actual count varies by user permissions |
 
 ### Pending Todos
 
@@ -100,6 +104,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-02T22:54:56Z
-Stopped at: Completed 06-01-PLAN.md (Status and Doctor Commands)
+Last session: 2026-02-02T23:00:33Z
+Stopped at: Completed 06-02-PLAN.md (Agent-Friendly Output) - Phase 6 complete
 Resume file: None

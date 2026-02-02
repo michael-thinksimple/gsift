@@ -243,6 +243,95 @@ class SQLiteMetadataStore:
             }
             return file_dict
 
+    def get_files_for_processing(
+        self,
+        retry_failed: bool = False,
+        file_ids: Optional[List[str]] = None,
+    ) -> List[File]:
+        """Get files that need content extraction and summarization.
+
+        Args:
+            retry_failed: Include previously failed files
+            file_ids: Specific file IDs to process (optional)
+
+        Returns:
+            List of File objects needing processing
+        """
+        from gsift.extraction import SUPPORTED_MIME_TYPES
+
+        with Session(self.engine) as session:
+            query = session.query(File).outerjoin(ProcessingStatus)
+
+            if file_ids:
+                query = query.filter(File.file_id.in_(file_ids))
+
+            if retry_failed:
+                # Get pending OR failed
+                query = query.filter(
+                    (ProcessingStatus.extraction_status.is_(None))
+                    | (ProcessingStatus.extraction_status == "pending")
+                    | (ProcessingStatus.extraction_status == "failed")
+                )
+            else:
+                # Only pending (no status or pending)
+                query = query.filter(
+                    (ProcessingStatus.extraction_status.is_(None))
+                    | (ProcessingStatus.extraction_status == "pending")
+                )
+
+            # Filter to supported MIME types
+            query = query.filter(File.mime_type.in_(SUPPORTED_MIME_TYPES))
+
+            return query.all()
+
+    def update_processing_status(
+        self,
+        file_id: str,
+        extraction_status: Optional[str] = None,
+        extraction_error: Optional[str] = None,
+        summary_status: Optional[str] = None,
+        summary_error: Optional[str] = None,
+        summary: Optional[str] = None,
+    ) -> None:
+        """Update processing status for a file.
+
+        Args:
+            file_id: The Google Drive file ID.
+            extraction_status: New extraction status (pending/completed/failed/unsupported).
+            extraction_error: Error message from extraction.
+            summary_status: New summary status (pending/completed/failed).
+            summary_error: Error message from summarization.
+            summary: Generated summary text to store on File.
+        """
+        from datetime import datetime
+
+        with Session(self.engine) as session:
+            # Update File.summary if provided
+            if summary is not None:
+                file = session.get(File, file_id)
+                if file:
+                    file.summary = summary
+
+            # Get or create ProcessingStatus
+            status = session.get(ProcessingStatus, file_id)
+            if not status:
+                status = ProcessingStatus(file_id=file_id)
+                session.add(status)
+
+            if extraction_status:
+                status.extraction_status = extraction_status
+            if extraction_error:
+                status.extraction_error = extraction_error
+            if summary_status:
+                status.summary_status = summary_status
+            if summary_error:
+                status.summary_error = summary_error
+
+            status.last_attempt = datetime.utcnow()
+            status.attempts += 1
+
+            session.commit()
+
     def close(self) -> None:
         """Clean up resources (dispose of engine).
 

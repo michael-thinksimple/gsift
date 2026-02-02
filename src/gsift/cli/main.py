@@ -254,6 +254,192 @@ def index(
         raise typer.Exit(code=1)
 
 
+@app.command()
+def process(
+    ctx: typer.Context,
+    retry_failed: bool = typer.Option(
+        False, "--retry-failed", help="Retry previously failed files"
+    ),
+    file_id: Optional[str] = typer.Option(
+        None, "--file-id", help="Process specific file by ID"
+    ),
+) -> None:
+    """Extract content and generate summaries for indexed files.
+
+    Processes files that have been indexed but not yet extracted/summarized.
+    Use --retry-failed to re-attempt previously failed files.
+    """
+    import logging
+
+    from gsift.core.config import ensure_data_dir
+    from gsift.core.drive import create_drive_service
+    from gsift.extraction import (
+        WorkspaceExtractor,
+        BinaryExtractor,
+        Summarizer,
+    )
+    from gsift.storage.metadata import SQLiteMetadataStore
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    verbose = cli_ctx.get("verbose", False)
+    json_output = cli_ctx.get("json_output", False)
+
+    if verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
+    logger = logging.getLogger("gsift.process")
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Check service account
+    if not profile_config.service_account:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"No service_account configured for profile '{profile_name}'",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        # Set up services
+        drive = create_drive_service(profile_config.service_account)
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+        metadata_store = SQLiteMetadataStore(db_path)
+
+        # Create extractors
+        workspace_extractor = WorkspaceExtractor(drive, profile_config.service_account)
+        binary_extractor = BinaryExtractor(drive)
+        summarizer = Summarizer(profile_config.llm)
+
+        # Get files to process
+        file_ids = [file_id] if file_id else None
+        files = metadata_store.get_files_for_processing(
+            retry_failed=retry_failed,
+            file_ids=file_ids,
+        )
+
+        if not files:
+            if json_output:
+                typer.echo(json.dumps({"status": "complete", "processed": 0}))
+            elif verbose:
+                typer.echo("No files to process")
+            raise typer.Exit(code=0)
+
+        # Process each file
+        stats = {"processed": 0, "extracted": 0, "summarized": 0, "failed": 0}
+
+        for file in files:
+            if verbose:
+                logger.info(f"Processing: {file.name} ({file.mime_type})")
+
+            # Select extractor
+            if workspace_extractor.can_extract(file.mime_type):
+                extractor = workspace_extractor
+            elif binary_extractor.can_extract(file.mime_type):
+                extractor = binary_extractor
+            else:
+                metadata_store.update_processing_status(
+                    file.file_id,
+                    extraction_status="unsupported",
+                    extraction_error=f"Unsupported MIME type: {file.mime_type}",
+                )
+                stats["failed"] += 1
+                continue
+
+            # Extract content
+            result = extractor.extract(file.file_id, file.mime_type)
+
+            if not result.success:
+                metadata_store.update_processing_status(
+                    file.file_id,
+                    extraction_status="failed",
+                    extraction_error=result.error,
+                )
+                stats["failed"] += 1
+                if verbose:
+                    logger.warning(f"Extraction failed: {result.error}")
+                continue
+
+            stats["extracted"] += 1
+
+            # Mark extraction complete, summarization pending
+            metadata_store.update_processing_status(
+                file.file_id,
+                extraction_status="completed",
+                summary_status="pending",
+            )
+
+            # Generate summary (passes full content - no truncation)
+            summary_result = summarizer.summarize(file.file_id, result.content)
+
+            if summary_result.success:
+                metadata_store.update_processing_status(
+                    file.file_id,
+                    summary_status="completed",
+                    summary=summary_result.summary,
+                )
+                stats["summarized"] += 1
+            else:
+                metadata_store.update_processing_status(
+                    file.file_id,
+                    summary_status="failed",
+                    summary_error=summary_result.error,
+                )
+                stats["failed"] += 1
+                if verbose:
+                    logger.warning(f"Summarization failed: {summary_result.error}")
+                continue
+
+            stats["processed"] += 1
+
+        # Output results
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {
+                        "status": "complete" if stats["failed"] == 0 else "partial",
+                        **stats,
+                    }
+                )
+            )
+        elif verbose:
+            typer.echo(
+                f"Process complete: {stats['processed']} files, "
+                f"{stats['extracted']} extracted, "
+                f"{stats['summarized']} summarized, "
+                f"{stats['failed']} failed"
+            )
+        elif stats["failed"] > 0:
+            typer.echo(
+                f"Processing completed with {stats['failed']} error(s)", err=True
+            )
+
+        raise typer.Exit(code=0 if stats["failed"] == 0 else 1)
+
+    except FileNotFoundError as e:
+        error = GsiftError(code="FILE_NOT_FOUND", message=str(e))
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(code="PROCESS_ERROR", message=f"Processing failed: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 def cli() -> None:
     """Entry point for CLI.
 

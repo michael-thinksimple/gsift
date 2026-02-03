@@ -128,18 +128,21 @@ Plans:
 - [x] 06-03-PLAN.md - Gap closure: Add date/size metadata to SearchResult and JSON output
 
 ### Phase 7: Media Processing
-**Goal**: Handle images and videos with vision models
+**Goal**: Generate searchable descriptions for images and videos via vision models and audio transcription
 **Depends on**: Phase 4
 **Requirements**: CONT-06, CONT-07
 **Success Criteria** (what must be TRUE):
-  1. Images have LLM-generated descriptions
-  2. Videos have transcription or vision-based descriptions
-  3. Media descriptions used in embedding generation
-**Plans**: TBD
+  1. Images have LLM-generated descriptions via vision model
+  2. Videos have audio transcription via local Whisper with timestamps
+  3. Media descriptions stored in summary field for embedding
+  4. Animated GIFs have keyframe descriptions
+  5. Silent videos handled gracefully with metadata description
+**Plans**: 3 plans
 
 Plans:
-- [ ] 07-01: Image processing with vision models
-- [ ] 07-02: Video transcription and description
+- [ ] 07-01-PLAN.md — VisionConfig, MediaConfig, dependencies, ffmpeg health check
+- [ ] 07-02-PLAN.md — MediaExtractor class with image description and video transcription
+- [ ] 07-03-PLAN.md — CLI integration: process command handles media files
 
 ### Phase 8: Incremental Sync
 **Goal**: Efficiently update index with only changed files via Changes API
@@ -169,7 +172,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 4. Embeddings | 3/3 | Complete | 2026-02-02 |
 | 5. Search Core | 3/3 | Complete | 2026-02-02 |
 | 6. CLI & Output | 3/3 | Complete | 2026-02-03 |
-| 7. Media Processing | 0/2 | Not started | - |
+| 7. Media Processing | 0/3 | Planned | - |
 | 8. Incremental Sync | 0/2 | Not started | - |
 
 ---
@@ -179,4 +182,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 *Phase 3 planned: 2026-02-02*
 *Phase 4 planned: 2026-02-02*
 *Phase 5 planned: 2026-02-02*
-*Total phases: 8 | Total plans: 19 | Requirements: 37/37 mapped*
+*Phase 7 planned: 2026-02-03*
+*Total phases: 8 | Total plans: 22 | Requirements: 37/37 mapped*

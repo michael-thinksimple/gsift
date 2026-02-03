@@ -1,6 +1,7 @@
 """Search orchestration with semantic matching and permission filtering."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 
 from gsift.embedding import EmbeddingService
@@ -22,6 +23,9 @@ class SearchResult:
         web_view_link: URL to view file in Drive
         summary: LLM-generated summary (if requested)
         score: Relevance score 0.0-1.0 (higher = more relevant)
+        created_time: When file was created in Drive (UTC)
+        modified_time: When file was last modified (UTC)
+        size_bytes: File size in bytes (None for Google Docs types)
     """
     file_id: str
     name: str
@@ -30,6 +34,9 @@ class SearchResult:
     web_view_link: Optional[str]
     summary: Optional[str]
     score: float
+    created_time: Optional[datetime] = None
+    modified_time: Optional[datetime] = None
+    size_bytes: Optional[int] = None
 
 
 def distance_to_score(distance: float) -> float:
@@ -188,6 +195,9 @@ class Searcher:
                 web_view_link=file_data.get("web_view_link"),
                 summary=file_data.get("summary") if include_summary else None,
                 score=distance_to_score(distance),
+                created_time=file_data.get("created_time"),
+                modified_time=file_data.get("modified_time"),
+                size_bytes=file_data.get("size_bytes"),
             ))
 
             if len(results) >= limit:

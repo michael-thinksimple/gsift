@@ -18,7 +18,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 4: Embeddings** - Vector generation and ChromaDB storage
 - [x] **Phase 5: Search Core** - OAuth auth, semantic search, permission filtering
 - [x] **Phase 6: CLI & Output** - Full CLI commands, JSON output, pagination
-- [ ] **Phase 7: Media Processing** - Image descriptions, video transcription, LLM summaries
+- [x] **Phase 7: Media Processing** - Image descriptions, video transcription, LLM summaries
 - [ ] **Phase 8: Incremental Sync** - Changes API integration, delta updates
 
 ## Phase Details
@@ -140,9 +140,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 07-01-PLAN.md — VisionConfig, MediaConfig, dependencies, ffmpeg health check
-- [ ] 07-02-PLAN.md — MediaExtractor class with image description and video transcription
-- [ ] 07-03-PLAN.md — CLI integration: process command handles media files
+- [x] 07-01-PLAN.md — VisionConfig, MediaConfig, dependencies, ffmpeg health check
+- [x] 07-02-PLAN.md — MediaExtractor class with image description and video transcription
+- [x] 07-03-PLAN.md — CLI integration: process command handles media files
 
 ### Phase 8: Incremental Sync
 **Goal**: Efficiently update index with only changed files via Changes API
@@ -172,7 +172,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 4. Embeddings | 3/3 | Complete | 2026-02-02 |
 | 5. Search Core | 3/3 | Complete | 2026-02-02 |
 | 6. CLI & Output | 3/3 | Complete | 2026-02-03 |
-| 7. Media Processing | 0/3 | Planned | - |
+| 7. Media Processing | 3/3 | Complete | 2026-02-03 |
 | 8. Incremental Sync | 0/2 | Not started | - |
 
 ---

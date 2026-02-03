@@ -947,12 +947,23 @@ def status(ctx: typer.Context) -> None:
         except Exception:
             pass  # Vector store may not exist yet
 
+        # Get sync state
+        sync_state = metadata_store.get_sync_state()
+        has_sync_token = sync_state is not None and sync_state.get("change_token") is not None
+        last_sync = sync_state.get("last_sync_time") if sync_state else None
+        last_full_sync = sync_state.get("last_full_sync_time") if sync_state else None
+
         if json_output:
             output = {
                 "status": "success",
                 "profile": profile_name,
                 **stats,
                 "vectors_stored": vector_count,
+                "sync": {
+                    "incremental_enabled": has_sync_token,
+                    "last_sync": last_sync.isoformat() if last_sync else None,
+                    "last_full_sync": last_full_sync.isoformat() if last_full_sync else None,
+                },
             }
             typer.echo(json.dumps(output, indent=2))
         else:
@@ -968,6 +979,16 @@ def status(ctx: typer.Context) -> None:
                 typer.echo(f"  Last crawl:   {stats['last_crawl_time']}")
             if stats['last_process_time']:
                 typer.echo(f"  Last process: {stats['last_process_time']}")
+            typer.echo()
+            typer.echo("Sync Status:")
+            if has_sync_token:
+                typer.echo("  Incremental sync: enabled")
+                if last_sync:
+                    typer.echo(f"  Last sync: {last_sync.isoformat()}")
+                if last_full_sync:
+                    typer.echo(f"  Last full index: {last_full_sync.isoformat()}")
+            else:
+                typer.echo("  Incremental sync: not available (run 'gsift index' first)")
 
         raise typer.Exit(code=0)
 

@@ -121,6 +121,44 @@ class EmbeddingConfig(BaseModel):
     )
 
 
+class VisionConfig(BaseModel):
+    """Vision model configuration for image descriptions."""
+
+    model: str = Field(
+        default="claude-sonnet-4-20250514",
+        description="LiteLLM model identifier with vision support",
+    )
+    max_tokens: int = Field(
+        default=500,
+        description="Max tokens for image description",
+    )
+    temperature: float = Field(
+        default=0.3,
+        description="Lower temp for consistent descriptions",
+    )
+
+
+class MediaConfig(BaseModel):
+    """Media processing configuration."""
+
+    enabled: bool = Field(
+        default=True,
+        description="Enable/disable media processing entirely",
+    )
+    vision: VisionConfig = Field(
+        default_factory=VisionConfig,
+        description="Vision model settings for images",
+    )
+    whisper_model: str = Field(
+        default="base",
+        description="Whisper model size: tiny, base, small, medium, large, turbo",
+    )
+    max_video_duration: int = Field(
+        default=3600,
+        description="Max video duration in seconds (default 1 hour)",
+    )
+
+
 class IndexPathConfig(BaseModel):
     """Configuration for a single Drive path to index."""
 
@@ -178,6 +216,10 @@ class ProfileConfig(BaseModel):
     embedding: EmbeddingConfig = Field(
         default_factory=EmbeddingConfig,
         description="Embedding configuration for vector generation",
+    )
+    media: MediaConfig = Field(
+        default_factory=MediaConfig,
+        description="Media processing configuration for images/videos",
     )
 
 

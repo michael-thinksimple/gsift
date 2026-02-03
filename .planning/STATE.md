@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 7 of 8 (Media Processing)
-Plan: 1 of 4 in current phase
+Plan: 2 of 4 in current phase
 Status: In progress
-Last activity: 2026-02-03 - Completed 07-01-PLAN.md
+Last activity: 2026-02-03 - Completed 07-02-PLAN.md
 
-Progress: [████████░░] 82%
+Progress: [████████░░] 86%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 18
+- Total plans completed: 19
 - Average duration: 3.0 min
-- Total execution time: 55 min
+- Total execution time: 58 min
 
 **By Phase:**
 
@@ -33,10 +33,10 @@ Progress: [████████░░] 82%
 | 04-embeddings | 3 | 10 min | 3.3 min |
 | 05-search-core | 3 | 6 min | 2 min |
 | 06-cli-output | 3 | 8 min | 2.7 min |
-| 07-media-processing | 1 | 4 min | 4 min |
+| 07-media-processing | 2 | 7 min | 3.5 min |
 
 **Recent Trend:**
-- Last 5 plans: 05-03 (3 min), 06-01 (3 min), 06-02 (3 min), 06-03 (2 min), 07-01 (4 min)
+- Last 5 plans: 06-01 (3 min), 06-02 (3 min), 06-03 (2 min), 07-01 (4 min), 07-02 (3 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -100,6 +100,11 @@ Recent decisions affecting current work:
 | 07-01 | MediaConfig.enabled toggle | Easy disable of all media processing |
 | 07-01 | Whisper base model default | Balance of speed vs transcription quality |
 | 07-01 | ffmpeg check as warning | Graceful degradation when not installed |
+| 07-02 | Images via LiteLLM vision API | Provider-agnostic vision, consistent with LLM pattern |
+| 07-02 | Videos via local Whisper | No API costs, full control, timestamp support |
+| 07-02 | Animated GIFs: first + last frames | Representative coverage without excessive API calls |
+| 07-02 | Silent videos: metadata-only | Frame sampling adds complexity with minimal value |
+| 07-02 | RAW formats: optional rawpy | Graceful error if not installed |
 
 ### Pending Todos
 
@@ -111,6 +116,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-03T04:47:00Z
-Stopped at: Completed 07-01-PLAN.md
+Last session: 2026-02-03T04:50:37Z
+Stopped at: Completed 07-02-PLAN.md
 Resume file: None

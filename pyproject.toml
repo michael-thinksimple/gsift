@@ -28,8 +28,13 @@ dependencies = [
     "google-auth-oauthlib>=1.0.0",
     "gspread>=6.0.0",
     "litellm>=1.0.0",
+    "moviepy>=2.0.0",
+    "openai-whisper>=20250625",
+    "pillow>=11.0.0",
+    "pillow-heif>=1.2.0",
     "platformdirs>=4.5.0",
     "pydantic>=2.10.0",
+    "pydub>=0.25.0",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0.40",
     "sentence-transformers>=5.2.0",
@@ -45,6 +50,7 @@ dev = [
     "mypy>=1.10.0",
 ]
 ocr = ["docling[easyocr]"]
+raw = ["rawpy>=0.26.0"]
 
 [project.scripts]
 gsift = "gsift.cli.main:cli"

@@ -13,7 +13,7 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **INDEX-02**: Capture file metadata (name, mimeType, modifiedTime, createdTime, size, parents, webViewLink)
 - [x] **INDEX-03**: Capture permissions for each file (who has access, with what role)
 - [x] **INDEX-04**: Support both My Drive and Shared Drives
-- [ ] **INDEX-05**: Incremental sync via Changes API (only re-process changed files)
+- [x] **INDEX-05**: Incremental sync via Changes API (only re-process changed files)
 - [x] **INDEX-06**: Store metadata and permissions in SQLite
 
 ### Content Extraction
@@ -119,7 +119,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | INDEX-02 | Phase 2 | Complete |
 | INDEX-03 | Phase 2 | Complete |
 | INDEX-04 | Phase 2 | Complete |
-| INDEX-05 | Phase 8 | Pending |
+| INDEX-05 | Phase 8 | Complete |
 | INDEX-06 | Phase 2 | Complete |
 | CONT-01 | Phase 3 | Complete |
 | CONT-02 | Phase 3 | Complete |
@@ -163,4 +163,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-02-01*
-*Last updated: 2026-02-03 after Phase 7 completion*
+*Last updated: 2026-02-03 after Phase 8 completion*

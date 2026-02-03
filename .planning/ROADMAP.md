@@ -19,7 +19,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 5: Search Core** - OAuth auth, semantic search, permission filtering
 - [x] **Phase 6: CLI & Output** - Full CLI commands, JSON output, pagination
 - [x] **Phase 7: Media Processing** - Image descriptions, video transcription, LLM summaries
-- [ ] **Phase 8: Incremental Sync** - Changes API integration, delta updates
+- [x] **Phase 8: Incremental Sync** - Changes API integration, delta updates
 
 ## Phase Details
 
@@ -156,9 +156,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 08-01-PLAN.md — SyncState/RetryQueue models, Changes API methods, sync state persistence
-- [ ] 08-02-PLAN.md — IncrementalSync engine with change classification and processing
-- [ ] 08-03-PLAN.md — CLI integration: auto-detect mode, --full, --dry-run, progress bars
+- [x] 08-01-PLAN.md — SyncState/RetryQueue models, Changes API methods, sync state persistence
+- [x] 08-02-PLAN.md — IncrementalSync engine with change classification and processing
+- [x] 08-03-PLAN.md — CLI integration: auto-detect mode, --full, --dry-run, progress bars
 
 ## Progress
 
@@ -174,7 +174,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 5. Search Core | 3/3 | Complete | 2026-02-02 |
 | 6. CLI & Output | 3/3 | Complete | 2026-02-03 |
 | 7. Media Processing | 3/3 | Complete | 2026-02-03 |
-| 8. Incremental Sync | 0/3 | Planned | - |
+| 8. Incremental Sync | 3/3 | Complete | 2026-02-03 |
 
 ---
 *Roadmap created: 2026-02-01*

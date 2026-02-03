@@ -1000,6 +1000,45 @@ def doctor(ctx: typer.Context) -> None:
             details={"error": str(e)},
         ))
 
+    # Check 8: ffmpeg (required for Whisper and MoviePy)
+    try:
+        import subprocess
+        result = subprocess.run(
+            ["ffmpeg", "-version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if result.returncode == 0:
+            # Extract version from first line
+            version_line = result.stdout.split('\n')[0] if result.stdout else "unknown"
+            checks.append(HealthCheck(
+                name="ffmpeg",
+                status="pass",
+                message="ffmpeg available",
+                details={"version": version_line},
+            ))
+        else:
+            checks.append(HealthCheck(
+                name="ffmpeg",
+                status="warn",
+                message="ffmpeg not working properly",
+                details={"hint": "Required for video transcription"},
+            ))
+    except FileNotFoundError:
+        checks.append(HealthCheck(
+            name="ffmpeg",
+            status="warn",
+            message="ffmpeg not installed",
+            details={"hint": "Install ffmpeg for video transcription (apt install ffmpeg or brew install ffmpeg)"},
+        ))
+    except Exception as e:
+        checks.append(HealthCheck(
+            name="ffmpeg",
+            status="warn",
+            message=f"ffmpeg check failed: {e}",
+        ))
+
     # Calculate summary
     pass_count = sum(1 for c in checks if c.status == "pass")
     warn_count = sum(1 for c in checks if c.status == "warn")

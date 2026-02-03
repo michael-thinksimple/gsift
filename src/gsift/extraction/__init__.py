@@ -24,6 +24,11 @@ from gsift.extraction.binary import (
     DOCX_MIME,
 )
 from gsift.extraction.summarizer import Summarizer
+from gsift.extraction.media import (
+    MediaExtractor,
+    IMAGE_MIME_TYPES,
+    VIDEO_MIME_TYPES,
+)
 
 # All supported MIME types
 SUPPORTED_MIME_TYPES = frozenset([
@@ -41,10 +46,13 @@ __all__ = [
     "WorkspaceExtractor",
     "BinaryExtractor",
     "Summarizer",
+    "MediaExtractor",
     "SUPPORTED_MIME_TYPES",
     "GOOGLE_DOCS_MIME",
     "GOOGLE_SLIDES_MIME",
     "GOOGLE_SHEETS_MIME",
     "PDF_MIME",
     "DOCX_MIME",
+    "IMAGE_MIME_TYPES",
+    "VIDEO_MIME_TYPES",
 ]

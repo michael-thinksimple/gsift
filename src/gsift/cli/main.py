@@ -130,21 +130,35 @@ def version(ctx: typer.Context) -> None:
 @app.command()
 def index(
     ctx: typer.Context,
+    full: bool = typer.Option(
+        False, "--full", help="Force full re-index, discarding existing token"
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Preview changes without modifying index"
+    ),
     resume: bool = typer.Option(
-        False, "--resume", help="Resume interrupted crawl"
+        False, "--resume", help="Resume interrupted crawl (full index only)"
+    ),
+    quiet: bool = typer.Option(
+        False, "--quiet", "-q", help="No output, just exit code (for cron)"
     ),
 ) -> None:
-    """Crawl configured Drive paths and index file metadata.
+    """Crawl configured Drive paths and update index.
 
-    Reads index paths from config file. Use --resume to continue
-    an interrupted crawl from its last checkpoint.
+    Automatically uses incremental sync if a change token exists.
+    Use --full to force a complete re-index.
+    Use --dry-run to preview what would change without modifying the index.
     """
     import logging
+    from datetime import datetime
+
+    from googleapiclient.errors import HttpError
+    from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
 
     from gsift.core import extract_drive_id
     from gsift.core.config import ensure_data_dir
     from gsift.core.drive import create_drive_service
-    from gsift.crawler import CheckpointStore, DriveIndexer
+    from gsift.crawler import CheckpointStore, DriveIndexer, IncrementalSync, hash_paths
     from gsift.storage.metadata import SQLiteMetadataStore
 
     cli_ctx = get_ctx(ctx)
@@ -215,53 +229,165 @@ def index(
         metadata_store = SQLiteMetadataStore(db_path)
         metadata_store.initialize()
 
-        # Set up checkpoint store
-        checkpoint_db = data_dir / "checkpoints.db"
-        crawl_id = None
-        if resume:
-            # Try to find existing crawl to resume
-            temp_store = CheckpointStore(checkpoint_db)
-            crawl_id = temp_store.get_latest_crawl_id()
-            if crawl_id and verbose:
-                typer.echo(f"Resuming crawl: {crawl_id}")
+        # Compute path hash for change detection
+        path_hash = hash_paths([p.path for p in index_paths])
 
-        checkpoint_store = CheckpointStore(checkpoint_db, crawl_id)
-
-        # Create indexer
-        indexer = DriveIndexer(
+        # Determine sync mode
+        sync = IncrementalSync(
             drive_service=drive,
-            checkpoint_store=checkpoint_store,
             metadata_store=metadata_store,
+            indexed_paths=[p.path for p in index_paths],
             verbose=verbose,
         )
 
-        # Run crawl
-        stats = indexer.crawl(folder_ids)
+        can_incremental, reason = sync.should_do_incremental(force_full=full)
 
-        # Output results
-        if json_output:
-            typer.echo(json.dumps({
-                "status": "success" if stats.errors == 0 else "partial",
-                "files_found": stats.files_found,
-                "folders_processed": stats.folders_processed,
-                "errors": stats.errors,
-                "duration_seconds": stats.duration_seconds,
-            }))
-        elif verbose:
-            typer.echo(
-                f"Index complete: {stats.files_found} files, "
-                f"{stats.folders_processed} folders, "
-                f"{stats.errors} errors "
-                f"({stats.duration_seconds:.1f}s)"
-            )
-        elif stats.errors > 0:
-            # Quiet mode: only output errors to stderr
-            typer.echo(
-                f"Indexing completed with {stats.errors} error(s)",
-                err=True
+        if can_incremental:
+            # Incremental sync
+            sync_state = metadata_store.get_sync_state()
+            token = sync_state["change_token"]
+
+            if not quiet and not json_output:
+                typer.echo("Running incremental sync...")
+
+            try:
+                if not quiet and not json_output:
+                    # Use Rich progress bar
+                    with Progress(
+                        SpinnerColumn(),
+                        TextColumn("[progress.description]{task.description}"),
+                        BarColumn(),
+                        TaskProgressColumn(),
+                        disable=dry_run,  # No progress for dry run
+                    ) as progress:
+                        task = progress.add_task("Syncing changes...", total=None)
+                        stats, new_token = sync.sync(token, dry_run=dry_run)
+                        progress.update(task, completed=True, total=1)
+                else:
+                    stats, new_token = sync.sync(token, dry_run=dry_run)
+
+                # Update sync state (only if not dry-run and got new token)
+                if not dry_run and new_token:
+                    metadata_store.update_sync_state(
+                        change_token=new_token,
+                        last_sync_time=datetime.utcnow(),
+                        indexed_path_hash=path_hash,
+                    )
+
+                # Process retry queue
+                if not dry_run:
+                    retried = sync.process_retry_queue()
+                    if retried > 0 and verbose:
+                        typer.echo(f"Retried {retried} previously failed files")
+
+                # Output results
+                if json_output:
+                    output = stats.to_dict()
+                    output["dry_run"] = dry_run
+                    typer.echo(json.dumps(output, indent=2))
+                elif not quiet:
+                    prefix = "[DRY RUN] " if dry_run else ""
+                    typer.echo(f"{prefix}Sync complete: {stats.format_summary()}")
+                    if stats.failed > 0:
+                        typer.echo(f"  {stats.failed} failed (will retry on next sync)", err=True)
+
+                raise typer.Exit(code=0 if stats.failed == 0 else 1)
+
+            except HttpError as e:
+                if e.resp.status == 410:
+                    # Token expired - fall back to full
+                    if not quiet:
+                        typer.echo(
+                            "Warning: Change token expired. Performing full re-index.",
+                            err=True,
+                        )
+                    can_incremental = False
+                    reason = "Token expired (410 error)"
+                    # Clear the invalid sync state
+                    metadata_store.clear_sync_state()
+                else:
+                    raise
+
+        if not can_incremental:
+            # Full crawl
+            if not quiet and not json_output:
+                if reason:
+                    typer.echo(f"Note: {reason}", err=True)
+                typer.echo("Running full index...")
+
+            # Set up checkpoint store
+            checkpoint_db = data_dir / "checkpoints.db"
+            crawl_id = None
+            if resume:
+                # Try to find existing crawl to resume
+                temp_store = CheckpointStore(checkpoint_db)
+                crawl_id = temp_store.get_latest_crawl_id()
+                if crawl_id and verbose:
+                    typer.echo(f"Resuming crawl: {crawl_id}")
+
+            checkpoint_store = CheckpointStore(checkpoint_db, crawl_id)
+
+            # Create indexer
+            indexer = DriveIndexer(
+                drive_service=drive,
+                checkpoint_store=checkpoint_store,
+                metadata_store=metadata_store,
+                verbose=verbose,
             )
 
-        raise typer.Exit(code=0 if stats.errors == 0 else 1)
+            # Run crawl
+            if dry_run:
+                if json_output:
+                    typer.echo(json.dumps({
+                        "status": "dry_run",
+                        "mode": "full",
+                        "message": "Full index would be performed",
+                        "paths": len(folder_ids),
+                    }))
+                else:
+                    typer.echo("[DRY RUN] Would perform full index")
+                raise typer.Exit(code=0)
+
+            stats = indexer.crawl(folder_ids)
+
+            # Get new token after full crawl
+            new_token = drive.get_start_page_token()
+
+            # Save sync state
+            metadata_store.update_sync_state(
+                change_token=new_token,
+                last_sync_time=datetime.utcnow(),
+                last_full_sync_time=datetime.utcnow(),
+                indexed_path_hash=path_hash,
+            )
+
+            # Output results
+            if json_output:
+                typer.echo(json.dumps({
+                    "status": "success" if stats.errors == 0 else "partial",
+                    "mode": "full",
+                    "files_found": stats.files_found,
+                    "folders_processed": stats.folders_processed,
+                    "errors": stats.errors,
+                    "duration_seconds": stats.duration_seconds,
+                }))
+            elif verbose:
+                typer.echo(
+                    f"Index complete: {stats.files_found} files, "
+                    f"{stats.folders_processed} folders, "
+                    f"{stats.errors} errors "
+                    f"({stats.duration_seconds:.1f}s)"
+                )
+            elif not quiet:
+                typer.echo(f"Index complete: {stats.files_found} files indexed")
+            elif stats.errors > 0:
+                # Quiet mode: only output errors to stderr
+                typer.echo(
+                    f"Indexing completed with {stats.errors} error(s)",
+                    err=True
+                )
+
+            raise typer.Exit(code=0 if stats.errors == 0 else 1)
 
     except FileNotFoundError as e:
         error = GsiftError(
@@ -271,10 +397,19 @@ def index(
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
+    except HttpError as e:
+        error = GsiftError(
+            code="API_ERROR",
+            message=f"Drive API error: {e}",
+            details={"status": e.resp.status} if hasattr(e, 'resp') else {},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
     except Exception as e:
         error = GsiftError(
             code="INDEX_ERROR",
-            message=f"Crawl failed: {e}",
+            message=f"Indexing failed: {e}",
         )
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)

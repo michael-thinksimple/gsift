@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 6 of 8 (CLI & Output)
-Plan: 2 of 2 in current phase
+Plan: 3 of 3 in current phase (gap closure)
 Status: Phase complete
-Last activity: 2026-02-02 - Completed 06-02-PLAN.md (Agent-Friendly Output)
+Last activity: 2026-02-03 - Completed 06-03-PLAN.md (SearchResult Metadata)
 
-Progress: [████████░░] 73%
+Progress: [████████░░] 77%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 16
-- Average duration: 3.1 min
-- Total execution time: 49 min
+- Total plans completed: 17
+- Average duration: 3.0 min
+- Total execution time: 51 min
 
 **By Phase:**
 
@@ -32,10 +32,10 @@ Progress: [████████░░] 73%
 | 03-content-extraction | 3 | 9 min | 3 min |
 | 04-embeddings | 3 | 10 min | 3.3 min |
 | 05-search-core | 3 | 6 min | 2 min |
-| 06-cli-output | 2 | 6 min | 3 min |
+| 06-cli-output | 3 | 8 min | 2.7 min |
 
 **Recent Trend:**
-- Last 5 plans: 05-01 (1 min), 05-02 (2 min), 05-03 (3 min), 06-01 (3 min), 06-02 (3 min)
+- Last 5 plans: 05-02 (2 min), 05-03 (3 min), 06-01 (3 min), 06-02 (3 min), 06-03 (2 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -93,6 +93,8 @@ Recent decisions affecting current work:
 | 06-02 | Offset after permission filtering | Skip valid results only for accurate pagination |
 | 06-02 | Default limit 25 for search | Agent consumption needs more results per request |
 | 06-02 | Approximate total_count from collection | Actual count varies by user permissions |
+| 06-03 | Optional datetime fields with None defaults | Backwards compatibility with existing code |
+| 06-03 | ISO 8601 isoformat() for JSON dates | Standard format parseable by all consumers |
 
 ### Pending Todos
 
@@ -104,6 +106,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-02T23:00:33Z
-Stopped at: Completed 06-02-PLAN.md (Agent-Friendly Output) - Phase 6 complete
+Last session: 2026-02-03T03:07:38Z
+Stopped at: Completed 06-03-PLAN.md (SearchResult Metadata) - Phase 6 complete
 Resume file: None

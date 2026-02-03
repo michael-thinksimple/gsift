@@ -1168,6 +1168,9 @@ def search(
                     "path": r.path,
                     "mime_type": r.mime_type,
                     "web_view_link": r.web_view_link,
+                    "created_time": r.created_time.isoformat() if r.created_time else None,
+                    "modified_time": r.modified_time.isoformat() if r.modified_time else None,
+                    "size_bytes": r.size_bytes,
                     "score": round(r.score, 4),
                     **({"summary": r.summary} if r.summary else {}),
                 }

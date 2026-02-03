@@ -292,12 +292,29 @@ def process(
     embed: bool = typer.Option(
         False, "--embed", help="Also generate embeddings after summarization"
     ),
+    skip_media: bool = typer.Option(
+        False, "--skip-media", help="Skip image/video processing"
+    ),
 ) -> None:
     """Extract content and generate summaries for indexed files.
 
     Processes files that have been indexed but not yet extracted/summarized.
+    Supports documents (Google Workspace, PDF, DOCX) and media files
+    (images, videos) with appropriate extractors.
+
+    Media files (images/videos) are processed via:
+    - Images: Vision model generates searchable descriptions
+    - Videos: Audio transcription via local Whisper
+
     Use --retry-failed to re-attempt previously failed files.
     Use --embed to also generate embeddings for semantic search.
+    Use --skip-media to process only documents (skip images/videos).
+
+    Examples:
+        gsift process                    # Process all pending files
+        gsift process --embed            # Process and embed in one pass
+        gsift process --skip-media       # Skip image/video processing
+        gsift process --retry-failed     # Retry previously failed files
     """
     import logging
 
@@ -307,6 +324,7 @@ def process(
         WorkspaceExtractor,
         BinaryExtractor,
         Summarizer,
+        MediaExtractor,
     )
     from gsift.storage.metadata import SQLiteMetadataStore
 
@@ -354,6 +372,14 @@ def process(
         binary_extractor = BinaryExtractor(drive)
         summarizer = Summarizer(profile_config.llm)
 
+        # Create media extractor (respects config enabled flag)
+        media_extractor = None
+        if not skip_media and profile_config.media.enabled:
+            media_extractor = MediaExtractor(
+                drive_service=drive,
+                media_config=profile_config.media,
+            )
+
         # Set up embedding service if --embed flag is set
         embedder = None
         vector_store = None
@@ -382,17 +408,23 @@ def process(
             raise typer.Exit(code=0)
 
         # Process each file
-        stats = {"processed": 0, "extracted": 0, "summarized": 0, "embedded": 0, "skipped": 0, "failed": 0}
+        stats = {"processed": 0, "extracted": 0, "summarized": 0, "embedded": 0, "skipped": 0, "failed": 0, "media": 0}
 
         for file in files:
             if verbose:
                 logger.info(f"Processing: {file.name} ({file.mime_type})")
 
             # Select extractor
+            extractor = None
+            is_media = False
+
             if workspace_extractor.can_extract(file.mime_type):
                 extractor = workspace_extractor
             elif binary_extractor.can_extract(file.mime_type):
                 extractor = binary_extractor
+            elif media_extractor and media_extractor.can_extract(file.mime_type):
+                extractor = media_extractor
+                is_media = True
             else:
                 metadata_store.update_processing_status(
                     file.file_id,
@@ -403,48 +435,89 @@ def process(
                 continue
 
             # Extract content
-            result = extractor.extract(file.file_id, file.mime_type)
-
-            if not result.success:
-                metadata_store.update_processing_status(
+            if is_media:
+                # Media extractor returns description directly (no separate summarization needed)
+                result = extractor.extract(
                     file.file_id,
-                    extraction_status="failed",
-                    extraction_error=result.error,
+                    file.mime_type,
+                    filename=file.name,
+                    folder_path=file.path or "",
                 )
-                stats["failed"] += 1
-                if verbose:
-                    logger.warning(f"Extraction failed: {result.error}")
-                continue
 
-            stats["extracted"] += 1
+                if not result.success:
+                    metadata_store.update_processing_status(
+                        file.file_id,
+                        extraction_status="failed",
+                        extraction_error=result.error,
+                    )
+                    stats["failed"] += 1
+                    if verbose:
+                        logger.warning(f"Media extraction failed: {result.error}")
+                    continue
 
-            # Mark extraction complete, summarization pending
-            metadata_store.update_processing_status(
-                file.file_id,
-                extraction_status="completed",
-                summary_status="pending",
-            )
-
-            # Generate summary (passes full content - no truncation)
-            summary_result = summarizer.summarize(file.file_id, result.content)
-
-            if summary_result.success:
+                # Store description as summary (media description IS the summary)
                 metadata_store.update_processing_status(
                     file.file_id,
+                    extraction_status="completed",
                     summary_status="completed",
-                    summary=summary_result.summary,
+                    summary=result.content,
                 )
+                stats["extracted"] += 1
                 stats["summarized"] += 1
+                stats["media"] += 1
+
+                if verbose:
+                    logger.info(f"Media processed: {file.name}")
+
+                # For embedding, use the description as the summary
+                summary_for_embed = result.content
             else:
+                # Standard extraction + summarization flow
+                result = extractor.extract(file.file_id, file.mime_type)
+
+                if not result.success:
+                    metadata_store.update_processing_status(
+                        file.file_id,
+                        extraction_status="failed",
+                        extraction_error=result.error,
+                    )
+                    stats["failed"] += 1
+                    if verbose:
+                        logger.warning(f"Extraction failed: {result.error}")
+                    continue
+
+                stats["extracted"] += 1
+
+                # Mark extraction complete, summarization pending
                 metadata_store.update_processing_status(
                     file.file_id,
-                    summary_status="failed",
-                    summary_error=summary_result.error,
+                    extraction_status="completed",
+                    summary_status="pending",
                 )
-                stats["failed"] += 1
-                if verbose:
-                    logger.warning(f"Summarization failed: {summary_result.error}")
-                continue
+
+                # Generate summary (passes full content - no truncation)
+                summary_result = summarizer.summarize(file.file_id, result.content)
+
+                if summary_result.success:
+                    metadata_store.update_processing_status(
+                        file.file_id,
+                        summary_status="completed",
+                        summary=summary_result.summary,
+                    )
+                    stats["summarized"] += 1
+                else:
+                    metadata_store.update_processing_status(
+                        file.file_id,
+                        summary_status="failed",
+                        summary_error=summary_result.error,
+                    )
+                    stats["failed"] += 1
+                    if verbose:
+                        logger.warning(f"Summarization failed: {summary_result.error}")
+                    continue
+
+                # For embedding, use the generated summary
+                summary_for_embed = summary_result.summary
 
             # Generate embedding if --embed flag is set
             if embed and embedder and vector_store:
@@ -457,7 +530,7 @@ def process(
                     file_id=file.file_id,
                     path=file.path or "",
                     name=file.name,
-                    summary=summary_result.summary,
+                    summary=summary_for_embed,
                     existing_hash=existing_hash,
                 )
 
@@ -495,16 +568,18 @@ def process(
                 "processed": stats["processed"],
                 "extracted": stats["extracted"],
                 "summarized": stats["summarized"],
+                "media": stats["media"],
                 "embedded": stats["embedded"],
                 "skipped": stats["skipped"],
                 "failed": stats["failed"],
             }, indent=2))
         elif verbose:
+            media_msg = f", {stats['media']} media" if stats["media"] > 0 else ""
             embed_msg = f", {stats['embedded']} embedded" if embed else ""
             typer.echo(
                 f"Process complete: {stats['processed']} files, "
                 f"{stats['extracted']} extracted, "
-                f"{stats['summarized']} summarized{embed_msg}, "
+                f"{stats['summarized']} summarized{media_msg}{embed_msg}, "
                 f"{stats['failed']} failed"
             )
         elif stats["failed"] > 0:

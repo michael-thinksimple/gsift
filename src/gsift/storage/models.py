@@ -169,3 +169,37 @@ class CrawlCheckpoint(Base):
     # Path info for logging/debugging
     folder_path: Mapped[str] = mapped_column(Text, default="/")
     depth: Mapped[int] = mapped_column(default=0)
+
+
+class SyncState(Base):
+    """Model for storing sync state for incremental updates.
+
+    Single row table (id=1 always) - one sync state per profile.
+    Stores the change token from Drive API for tracking changes since last sync.
+    """
+
+    __tablename__ = "sync_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    change_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_sync_time: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    last_full_sync_time: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    indexed_path_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
+class RetryQueue(Base):
+    """Model for tracking failed file operations for retry.
+
+    Tracks files that failed during sync operations, allowing for retry
+    with exponential backoff and permanent failure marking after max retries.
+    """
+
+    __tablename__ = "retry_queue"
+
+    file_id: Mapped[str] = mapped_column(String(44), primary_key=True)
+    operation: Mapped[str] = mapped_column(String(16))  # add, update, delete, reprocess
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(default=0)
+    first_failed: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+    last_failed: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+    file_data_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -48,21 +48,21 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Output
 
-- [ ] **OUT-01**: JSON output format for all commands
-- [ ] **OUT-02**: Include full metadata in search results (ID, name, path, mimeType, dates, size)
-- [ ] **OUT-03**: Include summaries in search results
-- [ ] **OUT-04**: Include webViewLink and download URL in results
-- [ ] **OUT-05**: Support pagination (limit/offset or cursor-based)
+- [x] **OUT-01**: JSON output format for all commands
+- [x] **OUT-02**: Include full metadata in search results (ID, name, path, mimeType, dates, size)
+- [x] **OUT-03**: Include summaries in search results
+- [x] **OUT-04**: Include webViewLink and download URL in results
+- [x] **OUT-05**: Support pagination (limit/offset or cursor-based)
 
 ### CLI
 
-- [ ] **CLI-01**: `sift index <paths>` — crawl specified Drive paths
-- [ ] **CLI-02**: `sift process` — generate summaries and embeddings
-- [ ] **CLI-03**: `sift search <query>` — semantic search with permission filtering
-- [ ] **CLI-04**: `sift status` — show index state and statistics
-- [ ] **CLI-05**: `sift auth` — manage OAuth authentication
-- [ ] **CLI-06**: Proper exit codes (0 success, non-zero failure)
-- [ ] **CLI-07**: Structured error messages in stderr
+- [x] **CLI-01**: `sift index <paths>` — crawl specified Drive paths
+- [x] **CLI-02**: `sift process` — generate summaries and embeddings
+- [x] **CLI-03**: `sift search <query>` — semantic search with permission filtering
+- [x] **CLI-04**: `sift status` — show index state and statistics
+- [x] **CLI-05**: `sift auth` — manage OAuth authentication
+- [x] **CLI-06**: Proper exit codes (0 success, non-zero failure)
+- [x] **CLI-07**: Structured error messages in stderr
 
 ### Architecture
 
@@ -139,16 +139,16 @@ Which phases cover which requirements. Updated during roadmap creation.
 | AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 5 | Complete |
 | AUTH-03 | Phase 5 | Complete |
-| OUT-01 | Phase 6 | Pending |
-| OUT-02 | Phase 6 | Pending |
-| OUT-03 | Phase 6 | Pending |
-| OUT-04 | Phase 6 | Pending |
-| OUT-05 | Phase 6 | Pending |
-| CLI-01 | Phase 6 | Pending |
-| CLI-02 | Phase 6 | Pending |
-| CLI-03 | Phase 6 | Pending |
-| CLI-04 | Phase 6 | Pending |
-| CLI-05 | Phase 6 | Pending |
+| OUT-01 | Phase 6 | Complete |
+| OUT-02 | Phase 6 | Complete |
+| OUT-03 | Phase 6 | Complete |
+| OUT-04 | Phase 6 | Complete |
+| OUT-05 | Phase 6 | Complete |
+| CLI-01 | Phase 6 | Complete |
+| CLI-02 | Phase 6 | Complete |
+| CLI-03 | Phase 6 | Complete |
+| CLI-04 | Phase 6 | Complete |
+| CLI-05 | Phase 6 | Complete |
 | CLI-06 | Phase 1 | Complete |
 | CLI-07 | Phase 1 | Complete |
 | ARCH-01 | Phase 1 | Complete |
@@ -163,4 +163,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-02-01*
-*Last updated: 2026-02-02 after Phase 5 completion*
+*Last updated: 2026-02-03 after Phase 6 completion*

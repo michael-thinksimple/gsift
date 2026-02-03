@@ -4,6 +4,7 @@ This module provides the SQLite implementation of the MetadataStore protocol
 using SQLAlchemy 2.0 ORM patterns.
 """
 
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -468,3 +469,135 @@ class SQLiteMetadataStore:
         Should be called when the store is no longer needed.
         """
         self.engine.dispose()
+
+    def get_sync_state(self) -> Optional[dict]:
+        """Get current sync state.
+
+        Returns:
+            Dict with change_token, last_sync_time, last_full_sync_time, indexed_path_hash
+            or None if no sync state exists.
+        """
+        from gsift.storage.models import SyncState
+
+        with Session(self.engine) as session:
+            state = session.get(SyncState, 1)
+            if not state:
+                return None
+            return {
+                "change_token": state.change_token,
+                "last_sync_time": state.last_sync_time,
+                "last_full_sync_time": state.last_full_sync_time,
+                "indexed_path_hash": state.indexed_path_hash,
+            }
+
+    def update_sync_state(
+        self,
+        change_token: Optional[str] = None,
+        last_sync_time: Optional[datetime] = None,
+        last_full_sync_time: Optional[datetime] = None,
+        indexed_path_hash: Optional[str] = None,
+    ) -> None:
+        """Update sync state (upsert).
+
+        Args:
+            change_token: New change token from Drive API.
+            last_sync_time: Timestamp of this sync.
+            last_full_sync_time: Timestamp if this was a full sync.
+            indexed_path_hash: Hash of indexed paths.
+        """
+        from gsift.storage.models import SyncState
+
+        with Session(self.engine) as session:
+            state = session.get(SyncState, 1)
+            if not state:
+                state = SyncState(id=1)
+                session.add(state)
+
+            if change_token is not None:
+                state.change_token = change_token
+            if last_sync_time is not None:
+                state.last_sync_time = last_sync_time
+            if last_full_sync_time is not None:
+                state.last_full_sync_time = last_full_sync_time
+            if indexed_path_hash is not None:
+                state.indexed_path_hash = indexed_path_hash
+
+            session.commit()
+
+    def clear_sync_state(self) -> None:
+        """Clear sync state to force full re-index."""
+        from gsift.storage.models import SyncState
+
+        with Session(self.engine) as session:
+            state = session.get(SyncState, 1)
+            if state:
+                session.delete(state)
+                session.commit()
+
+    def add_to_retry_queue(
+        self,
+        file_id: str,
+        operation: str,
+        error_message: str,
+        file_data: Optional[dict] = None,
+    ) -> None:
+        """Add or update file in retry queue.
+
+        Args:
+            file_id: Google Drive file ID.
+            operation: What failed (add, update, delete, reprocess).
+            error_message: Error details.
+            file_data: Optional file metadata to cache for retry.
+        """
+        from gsift.storage.models import RetryQueue
+
+        with Session(self.engine) as session:
+            entry = session.get(RetryQueue, file_id)
+            if entry:
+                entry.retry_count += 1
+                entry.last_failed = datetime.utcnow()
+                entry.error_message = error_message
+            else:
+                entry = RetryQueue(
+                    file_id=file_id,
+                    operation=operation,
+                    error_message=error_message,
+                    file_data_json=json.dumps(file_data) if file_data else None,
+                )
+                session.add(entry)
+            session.commit()
+
+    def get_retry_queue(self, max_retries: int = 5) -> List[dict]:
+        """Get files that need retry (under max retry count).
+
+        Args:
+            max_retries: Skip files with this many failed attempts.
+
+        Returns:
+            List of dicts with file_id, operation, file_data_json.
+        """
+        from gsift.storage.models import RetryQueue
+
+        with Session(self.engine) as session:
+            entries = session.query(RetryQueue).filter(
+                RetryQueue.retry_count < max_retries
+            ).all()
+            return [
+                {
+                    "file_id": e.file_id,
+                    "operation": e.operation,
+                    "file_data": json.loads(e.file_data_json) if e.file_data_json else None,
+                    "retry_count": e.retry_count,
+                }
+                for e in entries
+            ]
+
+    def remove_from_retry_queue(self, file_id: str) -> None:
+        """Remove file from retry queue after successful processing."""
+        from gsift.storage.models import RetryQueue
+
+        with Session(self.engine) as session:
+            entry = session.get(RetryQueue, file_id)
+            if entry:
+                session.delete(entry)
+                session.commit()

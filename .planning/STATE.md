@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-01)
 ## Current Position
 
 Phase: 8 of 8 (Incremental Sync)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: In progress
-Last activity: 2026-02-03 - Completed 08-01-PLAN.md
+Last activity: 2026-02-03 - Completed 08-02-PLAN.md
 
-Progress: [██████████] 95%
+Progress: [██████████] 96%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 21
-- Average duration: 2.9 min
-- Total execution time: 62 min
+- Total plans completed: 22
+- Average duration: 3.0 min
+- Total execution time: 65 min
 
 **By Phase:**
 
@@ -34,10 +34,10 @@ Progress: [██████████] 95%
 | 05-search-core | 3 | 6 min | 2 min |
 | 06-cli-output | 3 | 8 min | 2.7 min |
 | 07-media-processing | 3 | 9 min | 3 min |
-| 08-incremental-sync | 1 | 2 min | 2 min |
+| 08-incremental-sync | 2 | 5 min | 2.5 min |
 
 **Recent Trend:**
-- Last 5 plans: 06-03 (2 min), 07-01 (4 min), 07-02 (3 min), 07-03 (2 min), 08-01 (2 min)
+- Last 5 plans: 07-01 (4 min), 07-02 (3 min), 07-03 (2 min), 08-01 (2 min), 08-02 (3 min)
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -112,6 +112,10 @@ Recent decisions affecting current work:
 | 08-01 | file_id as retry queue PK | One retry entry per file, updates on repeated failures |
 | 08-01 | Comprehensive changes API fields | Single API call provides all data needed |
 | 08-01 | Lazy model imports in methods | Avoid circular imports, follows existing pattern |
+| 08-02 | Moved files get UPDATE_METADATA action | Preserve embeddings, only update path |
+| 08-02 | Renamed files get REPROCESS action | Embedding regeneration needed (composition change) |
+| 08-02 | Content change via md5_checksum comparison | Triggers reprocess when file content differs |
+| 08-02 | hash_paths() for indexed path detection | Force full re-index when config paths change |
 
 ### Pending Todos
 
@@ -123,6 +127,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-03T14:04:44Z
-Stopped at: Completed 08-01-PLAN.md
+Last session: 2026-02-03T14:18:00Z
+Stopped at: Completed 08-02-PLAN.md
 Resume file: None

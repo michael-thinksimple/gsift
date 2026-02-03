@@ -1231,7 +1231,44 @@ def doctor(ctx: typer.Context) -> None:
             details={"error": str(e)},
         ))
 
-    # Check 8: ffmpeg (required for Whisper and MoviePy)
+    # Check 8: Sync state
+    try:
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+        if db_path.exists():
+            from gsift.storage.metadata import SQLiteMetadataStore
+            metadata_store = SQLiteMetadataStore(db_path)
+            sync_state = metadata_store.get_sync_state()
+            if sync_state and sync_state.get("change_token"):
+                last_sync = sync_state.get("last_sync_time")
+                sync_msg = "Incremental sync enabled"
+                if last_sync:
+                    sync_msg += f" (last: {last_sync.isoformat()[:10]})"
+                checks.append(HealthCheck(
+                    name="sync_state",
+                    status="pass",
+                    message=sync_msg,
+                ))
+            else:
+                checks.append(HealthCheck(
+                    name="sync_state",
+                    status="warn",
+                    message="No sync token (run 'gsift index' for incremental sync)",
+                ))
+        else:
+            checks.append(HealthCheck(
+                name="sync_state",
+                status="warn",
+                message="Cannot check sync state (no database)",
+            ))
+    except Exception as e:
+        checks.append(HealthCheck(
+            name="sync_state",
+            status="warn",
+            message=f"Sync state check failed: {e}",
+        ))
+
+    # Check 9: ffmpeg (required for Whisper and MoviePy)
     try:
         import subprocess
         result = subprocess.run(

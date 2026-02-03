@@ -153,11 +153,12 @@ Plans:
   2. Only changed files re-processed (not full re-index)
   3. Deleted files removed from index
   4. Change token persisted and used for subsequent syncs
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 08-01: Changes API integration
-- [ ] 08-02: Delta processing pipeline
+- [ ] 08-01-PLAN.md — SyncState/RetryQueue models, Changes API methods, sync state persistence
+- [ ] 08-02-PLAN.md — IncrementalSync engine with change classification and processing
+- [ ] 08-03-PLAN.md — CLI integration: auto-detect mode, --full, --dry-run, progress bars
 
 ## Progress
 
@@ -173,7 +174,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 | 5. Search Core | 3/3 | Complete | 2026-02-02 |
 | 6. CLI & Output | 3/3 | Complete | 2026-02-03 |
 | 7. Media Processing | 3/3 | Complete | 2026-02-03 |
-| 8. Incremental Sync | 0/2 | Not started | - |
+| 8. Incremental Sync | 0/3 | Planned | - |
 
 ---
 *Roadmap created: 2026-02-01*
@@ -183,4 +184,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 *Phase 4 planned: 2026-02-02*
 *Phase 5 planned: 2026-02-02*
 *Phase 7 planned: 2026-02-03*
-*Total phases: 8 | Total plans: 22 | Requirements: 37/37 mapped*
+*Phase 8 planned: 2026-02-03*
+*Total phases: 8 | Total plans: 23 | Requirements: 37/37 mapped*

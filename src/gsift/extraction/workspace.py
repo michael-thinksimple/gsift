@@ -1,9 +1,10 @@
 """Google Workspace file extraction via Drive Export API, Slides API, and Sheets API."""
 
-from typing import Optional
+from typing import Optional, Union
 
 import gspread
 from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials as OAuthCredentials
 from googleapiclient.discovery import build
 
 from gsift.extraction.base import ExtractionResult
@@ -30,14 +31,21 @@ class WorkspaceExtractor:
       section with H2 header (## Tab Name) per user requirement "tab names as headers".
     """
 
-    def __init__(self, drive_service, service_account_path: str):
+    def __init__(
+        self,
+        drive_service,
+        service_account_path: Optional[str] = None,
+        oauth_credentials: Optional[OAuthCredentials] = None,
+    ):
         """
         Args:
             drive_service: DriveService instance for Drive API calls
             service_account_path: Path to service account JSON for Sheets/Slides API
+            oauth_credentials: OAuth credentials (alternative to service account)
         """
         self._drive = drive_service.service
         self._sa_path = service_account_path
+        self._oauth_creds = oauth_credentials
 
     def can_extract(self, mime_type: str) -> bool:
         """Check if this extractor handles the MIME type."""
@@ -90,14 +98,19 @@ class WorkspaceExtractor:
         Uses Slides API to fetch individual slides and concatenates with
         "Slide N:" markers to preserve slide boundaries per user requirement.
         """
-        # Create Slides API service with service account
-        scopes = [
-            "https://www.googleapis.com/auth/presentations.readonly",
-            "https://www.googleapis.com/auth/drive.readonly",
-        ]
-        creds = service_account.Credentials.from_service_account_file(
-            self._sa_path, scopes=scopes
-        )
+        # Create Slides API service with available credentials
+        if self._sa_path:
+            scopes = [
+                "https://www.googleapis.com/auth/presentations.readonly",
+                "https://www.googleapis.com/auth/drive.readonly",
+            ]
+            creds = service_account.Credentials.from_service_account_file(
+                self._sa_path, scopes=scopes
+            )
+        elif self._oauth_creds:
+            creds = self._oauth_creds
+        else:
+            raise ValueError("No credentials available for Slides API")
         slides_service = build("slides", "v1", credentials=creds)
 
         # Get presentation with all slides
@@ -170,14 +183,19 @@ class WorkspaceExtractor:
         followed by the tab content as a markdown table. This implements the
         user requirement "tab names as headers" using markdown section headers.
         """
-        # Use gspread with service account for Sheets API access
-        scopes = [
-            "https://www.googleapis.com/auth/spreadsheets.readonly",
-            "https://www.googleapis.com/auth/drive.readonly",
-        ]
-        creds = service_account.Credentials.from_service_account_file(
-            self._sa_path, scopes=scopes
-        )
+        # Use gspread with available credentials for Sheets API access
+        if self._sa_path:
+            scopes = [
+                "https://www.googleapis.com/auth/spreadsheets.readonly",
+                "https://www.googleapis.com/auth/drive.readonly",
+            ]
+            creds = service_account.Credentials.from_service_account_file(
+                self._sa_path, scopes=scopes
+            )
+        elif self._oauth_creds:
+            creds = self._oauth_creds
+        else:
+            raise ValueError("No credentials available for Sheets API")
         gc = gspread.authorize(creds)
 
         spreadsheet = gc.open_by_key(file_id)

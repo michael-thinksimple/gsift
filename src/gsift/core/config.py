@@ -24,7 +24,7 @@ def extract_drive_id(url_or_id: str) -> Optional[str]:
     """Extract Google Drive folder/file ID from URL or bare ID.
 
     Args:
-        url_or_id: Either a bare Drive ID or a full Drive URL.
+        url_or_id: Either a bare Drive ID, a full Drive URL, or "root" for My Drive.
 
     Returns:
         The extracted Drive ID, or None if no valid ID found.
@@ -34,7 +34,13 @@ def extract_drive_id(url_or_id: str) -> Optional[str]:
         '1ABC123DEF456GHI789JKL012MNO'
         >>> extract_drive_id("https://drive.google.com/drive/folders/1ABC123DEF456GHI789JKL012MNO")
         '1ABC123DEF456GHI789JKL012MNO'
+        >>> extract_drive_id("root")
+        'root'
     """
+    # Handle special "root" alias for My Drive
+    if url_or_id.lower() == "root":
+        return "root"
+
     # Check if it's a bare ID first
     if _BARE_ID_PATTERN.match(url_or_id):
         return url_or_id
@@ -82,9 +88,13 @@ def get_config_file() -> Path:
 class LLMConfig(BaseModel):
     """LLM configuration for summarization."""
 
+    provider: str = Field(
+        default="litellm",
+        description="Provider: 'litellm' for API, 'claude-cli' for Claude Code CLI",
+    )
     model: str = Field(
         default="claude-sonnet-4-20250514",
-        description="LiteLLM model identifier",
+        description="LiteLLM model identifier (ignored for claude-cli)",
     )
     max_tokens_short: int = Field(
         default=100,

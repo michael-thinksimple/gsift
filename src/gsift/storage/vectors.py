@@ -107,7 +107,7 @@ class ChromaVectorStore:
 
         # Format results into list of dicts
         formatted = []
-        if results["ids"] and results["ids"][0]:
+        if results["ids"] is not None and len(results["ids"]) > 0:
             for i, file_id in enumerate(results["ids"][0]):
                 formatted.append(
                     {
@@ -150,7 +150,7 @@ class ChromaVectorStore:
 
         # Get sample to check dimensions
         sample = self.collection.peek(limit=1)
-        if sample["embeddings"] and sample["embeddings"][0]:
+        if sample["embeddings"] is not None and len(sample["embeddings"]) > 0:
             actual_dim = len(sample["embeddings"][0])
             if actual_dim != expected_dim:
                 raise ValueError(

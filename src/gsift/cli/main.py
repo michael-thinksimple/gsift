@@ -184,14 +184,44 @@ def index(
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
-    # Check service account
+    # Determine authentication method: service account or OAuth
+    use_oauth = False
+    oauth_creds = None
+
     if not profile_config.service_account:
-        error = GsiftError(
-            code="CONFIG_ERROR",
-            message=f"No service_account configured for profile '{profile_name}'",
-        )
-        typer.echo(format_error(error, json_output), err=True)
-        raise typer.Exit(code=1)
+        # No service account - try OAuth
+        if profile_config.oauth_client_secret:
+            from gsift.auth.oauth import OAuthManager
+
+            oauth_manager = OAuthManager(
+                profile=profile_name,
+                client_secrets_path=Path(profile_config.oauth_client_secret).expanduser(),
+            )
+
+            oauth_creds = oauth_manager.get_drive_credentials()
+            if not oauth_creds:
+                if not quiet:
+                    typer.echo("No service account configured. Using OAuth for indexing.")
+                    typer.echo("Drive access required - opening browser...")
+                try:
+                    oauth_creds = oauth_manager.login_for_drive()
+                except Exception as e:
+                    error = GsiftError(
+                        code="AUTH_ERROR",
+                        message=f"OAuth login failed: {e}",
+                    )
+                    typer.echo(format_error(error, json_output), err=True)
+                    raise typer.Exit(code=1)
+
+            use_oauth = True
+        else:
+            error = GsiftError(
+                code="CONFIG_ERROR",
+                message=f"No service_account or oauth_client_secret configured for profile '{profile_name}'",
+                details={"hint": "Add service_account or oauth_client_secret to your config.yaml"},
+            )
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
 
     # Check index paths
     index_paths = profile_config.index.paths
@@ -219,8 +249,11 @@ def index(
         folder_ids.append(folder_id)
 
     try:
-        # Create Drive service
-        drive = create_drive_service(profile_config.service_account)
+        # Create Drive service (service account or OAuth)
+        if use_oauth:
+            drive = create_drive_service(oauth_credentials=oauth_creds)
+        else:
+            drive = create_drive_service(service_account_path=profile_config.service_account)
 
         # Set up storage
         data_dir = ensure_data_dir(profile_name)
@@ -406,6 +439,10 @@ def index(
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
+    except typer.Exit:
+        # Re-raise typer.Exit so it's not caught as a generic exception
+        raise
+
     except Exception as e:
         error = GsiftError(
             code="INDEX_ERROR",
@@ -419,7 +456,10 @@ def index(
 def process(
     ctx: typer.Context,
     retry_failed: bool = typer.Option(
-        False, "--retry-failed", help="Retry previously failed files"
+        False, "--retry-failed", help="Retry previously failed extractions"
+    ),
+    retry_summaries: bool = typer.Option(
+        False, "--retry-summaries", help="Retry failed/pending summaries for extracted files"
     ),
     file_id: Optional[str] = typer.Option(
         None, "--file-id", help="Process specific file by ID"
@@ -458,9 +498,9 @@ def process(
     from gsift.extraction import (
         WorkspaceExtractor,
         BinaryExtractor,
-        Summarizer,
         MediaExtractor,
     )
+    from gsift.extraction.summarizer import create_summarizer
     from gsift.storage.metadata import SQLiteMetadataStore
 
     cli_ctx = get_ctx(ctx)
@@ -486,26 +526,63 @@ def process(
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
-    # Check service account
+    # Determine authentication method: service account or OAuth
+    use_oauth = False
+    oauth_creds = None
+
     if not profile_config.service_account:
-        error = GsiftError(
-            code="CONFIG_ERROR",
-            message=f"No service_account configured for profile '{profile_name}'",
-        )
-        typer.echo(format_error(error, json_output), err=True)
-        raise typer.Exit(code=1)
+        # No service account - try OAuth
+        if profile_config.oauth_client_secret:
+            from gsift.auth.oauth import OAuthManager
+
+            oauth_manager = OAuthManager(
+                profile=profile_name,
+                client_secrets_path=Path(profile_config.oauth_client_secret).expanduser(),
+            )
+
+            oauth_creds = oauth_manager.get_drive_credentials()
+            if not oauth_creds:
+                if not json_output:
+                    typer.echo("No service account configured. Using OAuth for Drive access.")
+                    typer.echo("Drive access required - opening browser...")
+                try:
+                    oauth_creds = oauth_manager.login_for_drive()
+                except Exception as e:
+                    error = GsiftError(
+                        code="AUTH_ERROR",
+                        message=f"OAuth login failed: {e}",
+                    )
+                    typer.echo(format_error(error, json_output), err=True)
+                    raise typer.Exit(code=1)
+
+            use_oauth = True
+        else:
+            error = GsiftError(
+                code="CONFIG_ERROR",
+                message=f"No service_account or oauth_client_secret configured for profile '{profile_name}'",
+                details={"hint": "Add service_account or oauth_client_secret to your config.yaml"},
+            )
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
 
     try:
         # Set up services
-        drive = create_drive_service(profile_config.service_account)
+        if use_oauth:
+            drive = create_drive_service(oauth_credentials=oauth_creds)
+        else:
+            drive = create_drive_service(service_account_path=profile_config.service_account)
         data_dir = ensure_data_dir(profile_name)
         db_path = data_dir / "metadata.db"
         metadata_store = SQLiteMetadataStore(db_path)
 
         # Create extractors
-        workspace_extractor = WorkspaceExtractor(drive, profile_config.service_account)
+        workspace_extractor = WorkspaceExtractor(
+            drive,
+            service_account_path=profile_config.service_account if not use_oauth else None,
+            oauth_credentials=oauth_creds if use_oauth else None,
+        )
         binary_extractor = BinaryExtractor(drive)
-        summarizer = Summarizer(profile_config.llm)
+        summarizer = create_summarizer(profile_config.llm)
 
         # Create media extractor (respects config enabled flag)
         media_extractor = None
@@ -529,13 +606,26 @@ def process(
             vector_store.validate_dimensions(embedder.dimensions)
 
         # Get files to process
-        file_ids = [file_id] if file_id else None
+        file_ids_list = [file_id] if file_id else None
+
+        # Get files needing extraction
         files = metadata_store.get_files_for_processing(
             retry_failed=retry_failed,
-            file_ids=file_ids,
+            file_ids=file_ids_list,
         )
 
-        if not files:
+        # Also get files needing summarization (already extracted)
+        files_for_summary = []
+        if retry_summaries:
+            files_for_summary = metadata_store.get_files_for_summarization(
+                retry_failed=True,  # Include pending and failed
+                file_ids=file_ids_list,
+            )
+            # Filter out files already in extraction list
+            extracted_ids = {f.file_id for f in files}
+            files_for_summary = [f for f in files_for_summary if f.file_id not in extracted_ids]
+
+        if not files and not files_for_summary:
             if json_output:
                 typer.echo(json.dumps({"status": "complete", "processed": 0}))
             elif verbose:
@@ -696,6 +786,77 @@ def process(
 
             stats["processed"] += 1
 
+        # Process files needing only summarization (extraction already done)
+        for file in files_for_summary:
+            if verbose:
+                logger.info(f"Re-summarizing: {file.name}")
+
+            # Get extracted content from file.summary field or re-extract
+            # For now, we need to re-extract since content isn't stored
+            extractor = None
+            if workspace_extractor.can_extract(file.mime_type):
+                extractor = workspace_extractor
+            elif binary_extractor.can_extract(file.mime_type):
+                extractor = binary_extractor
+
+            if not extractor:
+                stats["failed"] += 1
+                continue
+
+            # Re-extract content (needed for summarization)
+            result = extractor.extract(file.file_id, file.mime_type)
+            if not result.success:
+                metadata_store.update_processing_status(
+                    file.file_id,
+                    summary_status="failed",
+                    summary_error=f"Re-extraction failed: {result.error}",
+                )
+                stats["failed"] += 1
+                continue
+
+            # Generate summary
+            summary_result = summarizer.summarize(file.file_id, result.content)
+
+            if summary_result.success:
+                metadata_store.update_processing_status(
+                    file.file_id,
+                    summary_status="completed",
+                    summary=summary_result.summary,
+                )
+                stats["summarized"] += 1
+
+                # Also embed if requested
+                if embed and embedder and vector_store:
+                    embed_result = embedder.embed_one(
+                        file_id=file.file_id,
+                        path=file.path or "",
+                        name=file.name,
+                        summary=summary_result.summary,
+                    )
+                    if embed_result.success:
+                        vector_store.add(
+                            file_id=file.file_id,
+                            embedding=embed_result.embedding,
+                            metadata={"path": file.path or "", "name": file.name},
+                        )
+                        metadata_store.update_embedding_status(
+                            file.file_id,
+                            embedding_status="completed",
+                            embedding_hash=embed_result.content_hash,
+                        )
+                        stats["embedded"] += 1
+            else:
+                metadata_store.update_processing_status(
+                    file.file_id,
+                    summary_status="failed",
+                    summary_error=summary_result.error,
+                )
+                stats["failed"] += 1
+                if verbose:
+                    logger.warning(f"Summarization failed: {summary_result.error}")
+
+            stats["processed"] += 1
+
         # Output results
         if json_output:
             typer.echo(json.dumps({
@@ -734,6 +895,10 @@ def process(
         error = GsiftError(code="DIMENSION_ERROR", message=str(e))
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
+
+    except typer.Exit:
+        # Re-raise typer.Exit so it's not caught as a generic exception
+        raise
 
     except Exception as e:
         error = GsiftError(code="PROCESS_ERROR", message=f"Processing failed: {e}")
@@ -885,6 +1050,9 @@ def embed(
             )
 
         raise typer.Exit(code=0 if stats["failed"] == 0 else 1)
+
+    except typer.Exit:
+        raise  # Re-raise Exit exceptions (including success)
 
     except ValueError as e:
         # Catch dimension mismatch errors
@@ -1509,6 +1677,9 @@ def search(
 
         raise typer.Exit(code=0)
 
+    except typer.Exit:
+        raise  # Re-raise Exit exceptions (including success)
+
     except Exception as e:
         error = GsiftError(code="SEARCH_ERROR", message=f"Search failed: {e}")
         typer.echo(format_error(error, json_output), err=True)
@@ -1593,7 +1764,7 @@ def login(ctx: typer.Context) -> None:
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
-    client_secrets_path = Path(profile_config.oauth_client_secret)
+    client_secrets_path = Path(profile_config.oauth_client_secret).expanduser()
     oauth = OAuthManager(profile_name, client_secrets_path)
 
     try:
@@ -1611,6 +1782,9 @@ def login(ctx: typer.Context) -> None:
             typer.echo(f"Successfully authenticated as: {email}")
 
         raise typer.Exit(code=0)
+
+    except typer.Exit:
+        raise  # Re-raise Exit exceptions (including success)
 
     except FileNotFoundError as e:
         error = GsiftError(code="FILE_NOT_FOUND", message=str(e))

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from gsift.storage.models import Base, File, Permission, ProcessingStatus
 
@@ -262,7 +262,9 @@ class SQLiteMetadataStore:
         from gsift.extraction import SUPPORTED_MIME_TYPES
 
         with Session(self.engine) as session:
-            query = session.query(File).outerjoin(ProcessingStatus)
+            query = session.query(File).options(
+                joinedload(File.processing_status)
+            ).outerjoin(ProcessingStatus)
 
             if file_ids:
                 query = query.filter(File.file_id.in_(file_ids))
@@ -283,6 +285,43 @@ class SQLiteMetadataStore:
 
             # Filter to supported MIME types
             query = query.filter(File.mime_type.in_(SUPPORTED_MIME_TYPES))
+
+            return query.all()
+
+    def get_files_for_summarization(
+        self,
+        retry_failed: bool = False,
+        file_ids: Optional[List[str]] = None,
+    ) -> List[File]:
+        """Get files that need summarization (extracted but not summarized).
+
+        Args:
+            retry_failed: Include previously failed summaries
+            file_ids: Specific file IDs to process (optional)
+
+        Returns:
+            List of File objects needing summarization
+        """
+        with Session(self.engine) as session:
+            query = session.query(File).options(
+                joinedload(File.processing_status)
+            ).join(ProcessingStatus)
+
+            if file_ids:
+                query = query.filter(File.file_id.in_(file_ids))
+
+            # Must be extracted
+            query = query.filter(ProcessingStatus.extraction_status == "completed")
+
+            if retry_failed:
+                # Pending or failed summaries
+                query = query.filter(
+                    (ProcessingStatus.summary_status == "pending")
+                    | (ProcessingStatus.summary_status == "failed")
+                )
+            else:
+                # Only pending summaries
+                query = query.filter(ProcessingStatus.summary_status == "pending")
 
             return query.all()
 
@@ -317,7 +356,7 @@ class SQLiteMetadataStore:
             # Get or create ProcessingStatus
             status = session.get(ProcessingStatus, file_id)
             if not status:
-                status = ProcessingStatus(file_id=file_id)
+                status = ProcessingStatus(file_id=file_id, attempts=0)
                 session.add(status)
 
             if extraction_status:
@@ -351,7 +390,9 @@ class SQLiteMetadataStore:
             List of File objects needing embedding (must have summary)
         """
         with Session(self.engine) as session:
-            query = session.query(File).outerjoin(ProcessingStatus)
+            query = session.query(File).options(
+                joinedload(File.processing_status)
+            ).outerjoin(ProcessingStatus)
 
             # Filter to specific file IDs if provided
             if file_ids:
@@ -401,7 +442,7 @@ class SQLiteMetadataStore:
             # Get or create ProcessingStatus
             status = session.get(ProcessingStatus, file_id)
             if not status:
-                status = ProcessingStatus(file_id=file_id)
+                status = ProcessingStatus(file_id=file_id, attempts=0)
                 session.add(status)
 
             if embedding_status:

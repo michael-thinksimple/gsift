@@ -10,10 +10,15 @@ from googleapiclient.discovery import build
 
 from gsift.core.config import get_data_dir
 
-# OAuth scopes - only need identity, not Drive access (use indexed permissions)
+# OAuth scopes - identity only for search permission filtering
 OAUTH_SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
+]
+
+# Drive scope for OAuth-based indexing (when no service account available)
+OAUTH_DRIVE_SCOPES = [
+    "https://www.googleapis.com/auth/drive.readonly",
 ]
 
 
@@ -71,8 +76,11 @@ class OAuthManager:
 
         return None
 
-    def login(self) -> Credentials:
+    def login(self, headless: bool = False) -> Credentials:
         """Initiate OAuth login flow via browser.
+
+        Args:
+            headless: If True, use console-based flow (prints URL, asks for code).
 
         Returns:
             Valid credentials after successful authentication.
@@ -97,13 +105,20 @@ class OAuthManager:
             scopes=OAUTH_SCOPES,
         )
 
-        self._credentials = flow.run_local_server(
-            host="localhost",
-            port=8080,
-            authorization_prompt_message="Opening browser for authentication...",
-            success_message="Authentication successful. You may close this window.",
-            open_browser=True,
-        )
+        if headless:
+            self._credentials = self._run_manual_flow(flow)
+        else:
+            try:
+                self._credentials = flow.run_local_server(
+                    host="localhost",
+                    port=8080,
+                    authorization_prompt_message="Opening browser for authentication...",
+                    success_message="Authentication successful. You may close this window.",
+                    open_browser=True,
+                )
+            except Exception:
+                print("Browser not available. Using manual authorization flow.")
+                self._credentials = self._run_manual_flow(flow)
 
         self._save_credentials()
         return self._credentials
@@ -166,4 +181,118 @@ class OAuthManager:
     def is_authenticated(self) -> bool:
         """Check if user is currently authenticated."""
         creds = self.get_credentials()
+        return creds is not None and creds.valid
+
+    @property
+    def drive_token_path(self) -> Path:
+        """Get Drive token file path for this profile."""
+        return get_data_dir(self.profile) / "oauth_drive_token.json"
+
+    def get_drive_credentials(self) -> Optional[Credentials]:
+        """Load existing Drive credentials, refreshing if needed.
+
+        Returns:
+            Valid credentials with Drive scope if available, None otherwise.
+        """
+        if self.drive_token_path.exists():
+            try:
+                creds = Credentials.from_authorized_user_file(
+                    str(self.drive_token_path), OAUTH_DRIVE_SCOPES
+                )
+
+                # Refresh if expired but has refresh token
+                if creds.expired and creds.refresh_token:
+                    creds.refresh(Request())
+                    self.drive_token_path.write_text(creds.to_json())
+
+                if creds.valid:
+                    return creds
+            except Exception:
+                # Invalid token file, will need to re-login
+                pass
+
+        return None
+
+    def _run_manual_flow(self, flow: InstalledAppFlow) -> Credentials:
+        """Run manual OAuth flow for headless environments.
+
+        Prints authorization URL and prompts user to enter the code.
+
+        Args:
+            flow: Configured InstalledAppFlow instance.
+
+        Returns:
+            Credentials after successful authorization.
+        """
+        # Generate authorization URL
+        auth_url, _ = flow.authorization_url(prompt="consent")
+
+        print("\nPlease visit this URL to authorize access:")
+        print(f"\n  {auth_url}\n")
+        print("After authorization, you will be redirected to a page that may show an error.")
+        print("Copy the 'code' parameter from the URL and paste it below.")
+        print("(The URL will look like: http://localhost/?code=XXXX&scope=...)\n")
+
+        code = input("Enter the authorization code: ").strip()
+
+        # Exchange code for credentials
+        flow.fetch_token(code=code)
+        return flow.credentials
+
+    def login_for_drive(self, headless: bool = False) -> Credentials:
+        """Initiate OAuth login flow with Drive scope for indexing.
+
+        Args:
+            headless: If True, use console-based flow (prints URL, asks for code).
+                     If False, tries browser first, falls back to console.
+
+        Returns:
+            Valid credentials with drive.readonly scope.
+
+        Raises:
+            FileNotFoundError: If client_secrets_path not set or file missing.
+            Exception: If OAuth flow fails.
+        """
+        if not self.client_secrets_path:
+            raise FileNotFoundError(
+                "OAuth client secrets path not configured. "
+                "Set oauth_client_secret in profile config."
+            )
+
+        if not self.client_secrets_path.exists():
+            raise FileNotFoundError(
+                f"OAuth client secrets file not found: {self.client_secrets_path}"
+            )
+
+        flow = InstalledAppFlow.from_client_secrets_file(
+            str(self.client_secrets_path),
+            scopes=OAUTH_DRIVE_SCOPES,
+        )
+
+        if headless:
+            # Manual flow for headless environments
+            creds = self._run_manual_flow(flow)
+        else:
+            # Try browser-based flow, fall back to manual
+            try:
+                creds = flow.run_local_server(
+                    host="localhost",
+                    port=8080,
+                    authorization_prompt_message="Opening browser for Drive access...",
+                    success_message="Drive access granted. You may close this window.",
+                    open_browser=True,
+                )
+            except Exception:
+                # Browser not available, use manual flow
+                print("Browser not available. Using manual authorization flow.")
+                creds = self._run_manual_flow(flow)
+
+        self.drive_token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.drive_token_path.write_text(creds.to_json())
+        return creds
+
+    @property
+    def has_drive_access(self) -> bool:
+        """Check if user has valid Drive credentials for indexing."""
+        creds = self.get_drive_credentials()
         return creds is not None and creds.valid

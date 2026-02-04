@@ -1,12 +1,13 @@
 """Google Drive API service wrapper.
 
-Provides authenticated access to Drive API using service account credentials.
+Provides authenticated access to Drive API using service account or OAuth credentials.
 """
 
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Union
 
 from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials as OAuthCredentials
 from googleapiclient.discovery import build, Resource
 
 # Drive API read-only scope for indexing
@@ -16,30 +17,43 @@ SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
 class DriveService:
     """Wrapper for Google Drive API v3 service.
 
-    Provides an authenticated Drive API client using service account credentials.
+    Provides an authenticated Drive API client using either service account
+    or OAuth credentials.
     """
 
-    def __init__(self, service_account_path: str | Path) -> None:
-        """Initialize Drive service with service account credentials.
+    def __init__(
+        self,
+        service_account_path: Optional[str | Path] = None,
+        oauth_credentials: Optional[OAuthCredentials] = None,
+    ) -> None:
+        """Initialize Drive service with credentials.
 
         Args:
             service_account_path: Path to service account JSON key file.
+            oauth_credentials: OAuth credentials with Drive scope.
 
         Raises:
             FileNotFoundError: If service account file doesn't exist.
-            ValueError: If credentials are invalid.
+            ValueError: If credentials are invalid or neither provided.
         """
-        sa_path = Path(service_account_path)
-        if not sa_path.exists():
-            raise FileNotFoundError(f"Service account file not found: {sa_path}")
+        if service_account_path:
+            sa_path = Path(service_account_path)
+            if not sa_path.exists():
+                raise FileNotFoundError(f"Service account file not found: {sa_path}")
 
-        try:
-            self._credentials = service_account.Credentials.from_service_account_file(
-                str(sa_path),
-                scopes=SCOPES
-            )
-        except Exception as e:
-            raise ValueError(f"Invalid service account credentials: {e}") from e
+            try:
+                self._credentials = service_account.Credentials.from_service_account_file(
+                    str(sa_path),
+                    scopes=SCOPES
+                )
+                self._is_service_account = True
+            except Exception as e:
+                raise ValueError(f"Invalid service account credentials: {e}") from e
+        elif oauth_credentials:
+            self._credentials = oauth_credentials
+            self._is_service_account = False
+        else:
+            raise ValueError("Either service_account_path or oauth_credentials required")
 
         self._service: Resource = build('drive', 'v3', credentials=self._credentials)
 
@@ -49,9 +63,11 @@ class DriveService:
         return self._service
 
     @property
-    def service_account_email(self) -> str:
+    def service_account_email(self) -> Optional[str]:
         """Get the service account email for sharing verification."""
-        return self._credentials.service_account_email
+        if self._is_service_account:
+            return self._credentials.service_account_email
+        return None
 
     def get_start_page_token(self, drive_id: Optional[str] = None) -> str:
         """Get starting page token for tracking future changes.
@@ -118,13 +134,20 @@ class DriveService:
             page_token = response.get("nextPageToken")
 
 
-def create_drive_service(service_account_path: str | Path) -> DriveService:
+def create_drive_service(
+    service_account_path: Optional[str | Path] = None,
+    oauth_credentials: Optional[OAuthCredentials] = None,
+) -> DriveService:
     """Factory function to create a Drive service.
 
     Args:
         service_account_path: Path to service account JSON key file.
+        oauth_credentials: OAuth credentials with Drive scope.
 
     Returns:
         Authenticated DriveService instance.
     """
-    return DriveService(service_account_path)
+    return DriveService(
+        service_account_path=service_account_path,
+        oauth_credentials=oauth_credentials,
+    )

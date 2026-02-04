@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+dist/
+build/
+*.manifest
+*.spec
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Local/dev files
+*.local
+*.local.md
+uv.lock
+.env
+.env.*
+
+# Planning/Claude (local dev artifacts)
+.planning/
+.claude/
+
+# OS
+.DS_Store
+Thumbs.db

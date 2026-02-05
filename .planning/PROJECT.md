@@ -4,62 +4,87 @@
 
 A semantic search layer for Google Drive, built for AI agents. Indexes Drive paths with a service account, generates summaries and embeddings, and provides a CLI that returns permission-filtered results as JSON for LLM consumption.
 
+## Current State
+
+**Version:** v1.0 MVP (shipped 2026-02-05)
+**Codebase:** 7,656 LOC Python across 31 modules
+**Tech Stack:** Python 3.11+, SQLite, ChromaDB, LiteLLM, sentence-transformers, Whisper
+
+### What's Working
+
+- `gsift index` — Crawl Drive paths, capture metadata + permissions, incremental sync
+- `gsift process` — Extract content, generate summaries, create embeddings
+- `gsift search` — Semantic search with permission filtering, JSON output
+- `gsift status` / `gsift doctor` — Index statistics and health checks
+- `gsift auth` — OAuth login/logout/status
+
+### Supported Formats
+
+- Google Workspace: Docs, Sheets, Slides
+- Documents: PDF, DOCX
+- Media: Images (vision descriptions), Videos (Whisper transcription)
+
 ## Core Value
 
 AI agents can find relevant files in Google Drive with semantic search, respecting the authenticated user's permissions.
 
 ## Requirements
 
-### Validated
+### Validated (v1.0)
 
-(None yet — ship to validate)
+- ✓ Index Drive paths with service account — v1.0
+- ✓ Capture file metadata and permissions in SQLite — v1.0
+- ✓ Extract content from Docs/Sheets/Slides/PDF/DOCX — v1.0
+- ✓ Generate LLM summaries for embedding composition — v1.0
+- ✓ Create embeddings in ChromaDB — v1.0
+- ✓ OAuth authentication with permission filtering — v1.0
+- ✓ JSON output for agent consumption — v1.0
+- ✓ Incremental sync via Changes API — v1.0
+- ✓ Media processing (images, videos) — v1.0
 
 ### Active
 
-- [ ] Index specified Drive paths using service account (metadata + permissions)
-- [ ] Store file metadata and permissions in SQLite
-- [ ] Download files and generate LLM summaries
-- [ ] Embed summaries in ChromaDB for semantic search
-- [ ] CLI authenticates user via OAuth
-- [ ] Hybrid search (semantic on summaries + keyword on metadata)
-- [ ] Filter search results by authenticated user's permissions
-- [ ] Return results as JSON with full metadata + summaries
-- [ ] Return file IDs and URLs for downstream fetching
+(None — run `/gsd:new-milestone` to define v1.1 requirements)
 
 ### Out of Scope
 
 - Fetching actual file content — handled by `gog drive download`
-- Real-time sync / watching for changes — batch indexing only for v1
-- Web UI — CLI only for v1
+- Real-time sync / watching for changes — incremental sync via Changes API is sufficient
+- Web UI — CLI only, JSON output is the interface
 - Multi-tenant hosted service — local tool for now
+- PDF OCR for scanned documents — recommend Google's built-in OCR
 
 ## Context
 
 - Building an agent system that needs Drive access to find relevant data
-- `gog` CLI already available for Google OAuth and file operations
+- `gog` CLI available for Google OAuth and file operations
 - Service account has access to organizational/shared drives
-- Files will be fetched by `gog drive download` using URLs returned by search
+- Files fetched by `gog drive download` using URLs returned by search
 
 ## Constraints
 
-- **Tech stack**: Python preferred (familiar), open to alternatives if justified
-- **Storage**: Local only for v1 — SQLite for metadata, ChromaDB for vectors
-- **Auth**: Service account for indexing, OAuth for search (user identity)
-- **Output**: JSON format for LLM consumption
-- **Architecture**: Hostable design — core logic as library, CLI as thin wrapper. Enables future API server without refactoring.
+- **Tech stack**: Python 3.11+
+- **Storage**: Local SQLite + ChromaDB (profile-based isolation)
+- **Auth**: Service account for indexing, OAuth for search
+- **Output**: JSON format for LLM/agent consumption
+- **Architecture**: Library + thin CLI wrapper (API server ready)
 
 ## Key Decisions
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| SQLite + ChromaDB for storage | Simple local setup, no infrastructure, can migrate later | — Pending |
-| Summaries instead of full content embeddings | More manageable, captures essence without chunking complexity | — Pending |
-| OAuth for search identity | User authenticates as themselves, permissions filtered naturally | — Pending |
-| JSON output for CLI | Designed for LLM/agent consumption, not human-first | — Pending |
-| Hostable architecture | Design core as library from start; enables future API server without refactoring | — Pending |
-| Package name: gsift | 'sift' taken on PyPI; 'gsift' available and consistent across package/CLI/import | ✓ Good |
-| XDG directory layout | Config in ~/.config/gsift/, data in ~/.local/share/gsift/; clean, standard | ✓ Good |
-| Profile-based multi-index | Support multiple indexes via --profile flag; require_profile config for strict mode | ✓ Good |
+| SQLite + ChromaDB for storage | Simple local setup, no infrastructure | ✓ Good |
+| Summaries instead of full content embeddings | Captures essence without chunking complexity | ✓ Good |
+| OAuth for search identity | User permissions filtered naturally | ✓ Good |
+| JSON output for CLI | Designed for LLM/agent consumption | ✓ Good |
+| Hostable architecture | Core as library, CLI as wrapper | ✓ Good |
+| Package name: gsift | Available on PyPI, consistent naming | ✓ Good |
+| XDG directory layout | Cross-platform, clean separation | ✓ Good |
+| Profile-based multi-index | Multiple indexes via --profile flag | ✓ Good |
+| LiteLLM for LLM abstraction | Provider-agnostic, easy switching | ✓ Good |
+| Changes API for incremental sync | Efficient delta updates | ✓ Good |
+| Vision model for images | Rich descriptions for search | ✓ Good |
+| Whisper for video transcription | Local processing, no API costs | ✓ Good |
 
 ---
-*Last updated: 2026-02-01 after Phase 1 context gathering*
+*Last updated: 2026-02-05 after v1.0 milestone completion*

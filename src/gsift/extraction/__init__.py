@@ -30,13 +30,15 @@ from gsift.extraction.media import (
     VIDEO_MIME_TYPES,
 )
 
-# All supported MIME types
+# All supported MIME types (documents + media)
 SUPPORTED_MIME_TYPES = frozenset([
     GOOGLE_DOCS_MIME,
     GOOGLE_SLIDES_MIME,
     GOOGLE_SHEETS_MIME,
     PDF_MIME,
     DOCX_MIME,
+    *IMAGE_MIME_TYPES,
+    *VIDEO_MIME_TYPES,
 ])
 
 __all__ = [

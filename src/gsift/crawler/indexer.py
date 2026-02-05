@@ -28,6 +28,15 @@ from gsift.crawler.checkpoint import CheckpointStore
 if TYPE_CHECKING:
     from gsift.storage.metadata import SQLiteMetadataStore
 
+
+def _is_shared_drive_id(id_str: str) -> bool:
+    """Check if an ID looks like a shared drive ID.
+
+    Shared drive IDs start with '0A' and are typically 19 characters.
+    Folder/file IDs are typically 33+ characters.
+    """
+    return id_str.startswith("0A") and len(id_str) < 25
+
 logger = logging.getLogger(__name__)
 
 # Fields to request from files.list() API
@@ -150,28 +159,48 @@ class DriveIndexer:
         self,
         folder_id: str,
         page_token: Optional[str] = None,
+        is_shared_drive_root: bool = False,
     ) -> dict[str, Any]:
         """List files in a folder with retry on rate limits.
 
         Args:
-            folder_id: Google Drive folder ID.
+            folder_id: Google Drive folder ID or shared drive ID.
             page_token: Pagination token for continuation.
+            is_shared_drive_root: If True, query shared drive root using corpora=drive.
 
         Returns:
             API response with 'files' list and optional 'nextPageToken'.
         """
-        return (
-            self.drive.service.files()
-            .list(
-                q=f"'{folder_id}' in parents and trashed=false",
-                pageSize=self.page_size,
-                fields=f"nextPageToken, files({FILE_FIELDS})",
-                supportsAllDrives=True,
-                includeItemsFromAllDrives=True,
-                pageToken=page_token,
+        if is_shared_drive_root:
+            # Query shared drive root - use corpora=drive and driveId
+            return (
+                self.drive.service.files()
+                .list(
+                    q="trashed=false",
+                    corpora="drive",
+                    driveId=folder_id,
+                    pageSize=self.page_size,
+                    fields=f"nextPageToken, files({FILE_FIELDS})",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                    pageToken=page_token,
+                )
+                .execute()
             )
-            .execute()
-        )
+        else:
+            # Normal folder query
+            return (
+                self.drive.service.files()
+                .list(
+                    q=f"'{folder_id}' in parents and trashed=false",
+                    pageSize=self.page_size,
+                    fields=f"nextPageToken, files({FILE_FIELDS})",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                    pageToken=page_token,
+                )
+                .execute()
+            )
 
     def _process_folder(self, task: FolderTask) -> Iterator[FolderTask]:
         """Process a single folder, yielding child folder tasks.
@@ -189,10 +218,13 @@ class DriveIndexer:
         page_token = None
         files_in_folder = 0
 
+        # Detect if this is a shared drive root (depth 0 and ID looks like shared drive)
+        is_shared_drive_root = task.depth == 0 and _is_shared_drive_id(task.folder_id)
+
         try:
             while True:
                 # Fetch page of files
-                response = self._list_files(task.folder_id, page_token)
+                response = self._list_files(task.folder_id, page_token, is_shared_drive_root)
                 files = response.get("files", [])
 
                 for file_item in files:

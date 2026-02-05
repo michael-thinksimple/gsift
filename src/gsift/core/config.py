@@ -15,9 +15,9 @@ from platformdirs import user_config_dir, user_data_dir
 from pydantic import BaseModel, Field, field_validator
 
 # Regex pattern for extracting Drive IDs from URLs
-_DRIVE_URL_PATTERN = re.compile(r'(?:folders/|file/d/|open\?id=|id=)([-\w]{25,})')
-# Bare ID pattern: 25+ chars, alphanumeric + hyphens + underscores
-_BARE_ID_PATTERN = re.compile(r'^[-\w]{25,}$')
+_DRIVE_URL_PATTERN = re.compile(r'(?:folders/|file/d/|open\?id=|id=)([-\w]{19,})')
+# Bare ID pattern: 19+ chars (shared drives are 19, folders/files are 25+)
+_BARE_ID_PATTERN = re.compile(r'^[-\w]{19,}$')
 
 
 def extract_drive_id(url_or_id: str) -> Optional[str]:
@@ -134,9 +134,13 @@ class EmbeddingConfig(BaseModel):
 class VisionConfig(BaseModel):
     """Vision model configuration for image descriptions."""
 
+    provider: str = Field(
+        default="litellm",
+        description="Provider: 'litellm' for API, 'claude-cli' for Claude Code CLI",
+    )
     model: str = Field(
         default="claude-sonnet-4-20250514",
-        description="LiteLLM model identifier with vision support",
+        description="LiteLLM model identifier with vision support (ignored for claude-cli)",
     )
     max_tokens: int = Field(
         default=500,

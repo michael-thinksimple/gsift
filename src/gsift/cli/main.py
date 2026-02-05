@@ -1075,7 +1075,7 @@ def status(ctx: typer.Context) -> None:
 
     Examples:
         gsift status
-        gsift status --json
+        gsift --json status
         gsift status --profile work
     """
     from gsift.core.config import ensure_data_dir
@@ -1185,7 +1185,7 @@ def doctor(ctx: typer.Context) -> None:
 
     Examples:
         gsift doctor
-        gsift doctor --json
+        gsift --json doctor
         gsift doctor --profile work
     """
     from gsift.core.config import get_config_file, ensure_data_dir

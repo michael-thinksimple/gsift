@@ -17,6 +17,7 @@ Frame sampling is NOT used as the primary strategy.
 import base64
 import io
 import logging
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -31,9 +32,55 @@ from tenacity import (
 )
 
 from gsift.extraction.base import ExtractionResult
-from gsift.core.config import MediaConfig
+from gsift.core.config import MediaConfig, VisionConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _truncate_error(error: Exception, max_length: int = 200) -> str:
+    """Truncate verbose error messages for cleaner logging.
+
+    MoviePy/ffmpeg errors can include entire ffprobe output (100+ lines).
+    Extract just the meaningful error portion.
+
+    Args:
+        error: The exception to format
+        max_length: Maximum length for the error message
+
+    Returns:
+        Truncated error string
+    """
+    msg = str(error)
+
+    # For ffmpeg errors, extract just the error line
+    if "ffmpeg" in msg.lower() or "Input #0" in msg:
+        lines = msg.split("\n")
+        # Look for actual error lines (scan from end, errors usually at bottom)
+        for line in reversed(lines):
+            line = line.strip()
+            if not line:
+                continue
+            # Skip metadata/stream info lines
+            if line.startswith(("Input #", "Stream #", "Metadata:",
+                               "Duration:", "Side data:", "major_brand",
+                               "minor_version", "compatible_brands",
+                               "creation_time", "com.apple", "handler_name",
+                               "vendor_id", "encoder", "DOVI", "displaymatrix",
+                               "Ambient")):
+                continue
+            # Found a meaningful error line
+            if len(line) > 100:
+                line = line[:100] + "..."
+            return f"ffmpeg: {line}"
+        # Fallback
+        return "ffmpeg: failed to process video"
+
+    # General truncation
+    if len(msg) > max_length:
+        return msg[:max_length] + "..."
+
+    return msg
+
 
 # Register HEIC support at module load
 try:
@@ -120,6 +167,97 @@ For screenshots or document scans, focus primarily on transcribing all visible t
 Provide a detailed 1-2 paragraph description."""
 
 
+class ClaudeCLIVisionDescriber:
+    """Describe images using Claude Code CLI.
+
+    Shells out to the `claude` command for each image, reusing
+    the user's existing Claude Code authentication. This avoids
+    needing API keys configured separately.
+
+    Session Management:
+    - Creates a single session for the entire batch using a known UUID
+    - Subsequent images resume the session and use /clear to reset context
+    - This avoids creating many individual sessions in the conversation history
+    """
+
+    def __init__(self, config: VisionConfig) -> None:
+        """Initialize vision describer.
+
+        Args:
+            config: Vision configuration (max_tokens used for prompt guidance)
+        """
+        import uuid
+
+        self._config = config
+        self._session_id = str(uuid.uuid4())
+        self._session_started = False
+
+    @property
+    def session_id(self) -> str:
+        """Get the session ID used for this describer batch."""
+        return self._session_id
+
+    def describe(
+        self,
+        image_path: Path,
+        filename: str,
+        folder_path: str,
+    ) -> str:
+        """Generate a description for an image using Claude CLI.
+
+        Args:
+            image_path: Path to image file (JPEG format)
+            filename: Original filename for context
+            folder_path: Folder path for context
+
+        Returns:
+            Generated description text
+
+        Raises:
+            RuntimeError: If Claude CLI fails
+        """
+        prompt = IMAGE_PROMPT.format(filename=filename, folder_path=folder_path)
+
+        # For subsequent calls, prefix with /clear to reset context
+        if self._session_started:
+            prompt = "/clear\n\n" + prompt
+
+        # Write prompt to temp file to avoid shell escaping issues
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".txt", delete=False
+        ) as f:
+            # Claude CLI supports image references with @path syntax
+            f.write(f"{prompt}\n\nImage: @{image_path}")
+            temp_path = f.name
+
+        try:
+            # Build command based on session state
+            if self._session_started:
+                # Resume existing session
+                cmd = ["claude", "-r", self._session_id, "-p", f"@{temp_path}"]
+            else:
+                # Create new session with known ID
+                cmd = ["claude", "--session-id", self._session_id, "-p", f"@{temp_path}"]
+
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=120,  # 2 minute timeout per image
+            )
+
+            if result.returncode != 0:
+                raise RuntimeError(f"Claude CLI failed: {result.stderr}")
+
+            # Mark session as started after first successful call
+            self._session_started = True
+
+            return result.stdout.strip()
+        finally:
+            # Clean up temp file
+            Path(temp_path).unlink(missing_ok=True)
+
+
 class MediaExtractor:
     """Extract descriptions from images and transcriptions from videos.
 
@@ -153,6 +291,12 @@ class MediaExtractor:
         self._whisper_model_name = media_config.whisper_model
         self._max_video_duration = media_config.max_video_duration
         self._whisper_model = None  # Lazy load
+
+        # Initialize vision describer based on provider
+        if self._vision_config.provider == "claude-cli":
+            self._cli_describer = ClaudeCLIVisionDescriber(self._vision_config)
+        else:
+            self._cli_describer = None
 
     def can_extract(self, mime_type: str) -> bool:
         """Check if this extractor handles the given MIME type.
@@ -210,12 +354,13 @@ class MediaExtractor:
                 mime_type=mime_type,
             )
         except Exception as e:
-            logger.warning(f"Media extraction failed for {file_id}: {e}")
+            error_msg = _truncate_error(e)
+            logger.warning(f"Media extraction failed for {file_id}: {error_msg}")
             return ExtractionResult(
                 file_id=file_id,
                 content="",
                 success=False,
-                error=str(e),
+                error=error_msg,
                 mime_type=mime_type,
             )
 
@@ -361,11 +506,6 @@ class MediaExtractor:
         except Exception:
             return False
 
-    @retry(
-        retry=retry_if_exception_type(RETRYABLE_ERRORS),
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=60),
-    )
     def _describe_image(
         self,
         image_bytes: bytes,
@@ -373,6 +513,69 @@ class MediaExtractor:
         folder_path: str,
     ) -> str:
         """Call vision model to describe image.
+
+        Dispatches to either LiteLLM API or Claude CLI based on
+        vision.provider configuration.
+
+        Args:
+            image_bytes: JPEG-encoded image bytes
+            filename: Original filename for context
+            folder_path: Folder path for context
+
+        Returns:
+            Generated description text
+
+        Raises:
+            ValueError: If configured model doesn't support vision (litellm only)
+            RuntimeError: If Claude CLI fails (claude-cli only)
+        """
+        if self._cli_describer is not None:
+            return self._describe_image_cli(image_bytes, filename, folder_path)
+        return self._describe_image_litellm(image_bytes, filename, folder_path)
+
+    def _describe_image_cli(
+        self,
+        image_bytes: bytes,
+        filename: str,
+        folder_path: str,
+    ) -> str:
+        """Describe image using Claude CLI.
+
+        Saves image to temp file and calls Claude CLI with @path syntax.
+
+        Args:
+            image_bytes: JPEG-encoded image bytes
+            filename: Original filename for context
+            folder_path: Folder path for context
+
+        Returns:
+            Generated description text
+        """
+        # Save image bytes to temp file for Claude CLI
+        with tempfile.NamedTemporaryFile(
+            suffix=".jpg", delete=False
+        ) as tmp:
+            tmp.write(image_bytes)
+            tmp.flush()
+            tmp_path = Path(tmp.name)
+
+        try:
+            return self._cli_describer.describe(tmp_path, filename, folder_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @retry(
+        retry=retry_if_exception_type(RETRYABLE_ERRORS),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=60),
+    )
+    def _describe_image_litellm(
+        self,
+        image_bytes: bytes,
+        filename: str,
+        folder_path: str,
+    ) -> str:
+        """Call vision model via LiteLLM API.
 
         Uses LiteLLM for provider-agnostic vision API access. Includes
         retry logic for rate limits and transient errors.

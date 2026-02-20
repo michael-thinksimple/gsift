@@ -80,6 +80,9 @@ def main(
     verbose: bool = typer.Option(
         False, "--verbose", "-v", help="Verbose output"
     ),
+    cron: bool = typer.Option(
+        False, "--cron", help="Cron mode: one-line summaries, no progress bars"
+    ),
     show_version: bool = typer.Option(
         False, "--version", "-V", help="Show version and exit"
     ),
@@ -106,6 +109,7 @@ def main(
         "profile": effective_profile,
         "json_output": json_output,
         "verbose": verbose,
+        "cron": cron,
         "config": config,
     }
 
@@ -166,6 +170,7 @@ def index(
     profile_name = cli_ctx.get("profile", "default")
     verbose = cli_ctx.get("verbose", False)
     json_output = cli_ctx.get("json_output", False)
+    cron_mode = cli_ctx.get("cron", False)
 
     # Set up logging
     if verbose:
@@ -280,11 +285,11 @@ def index(
             sync_state = metadata_store.get_sync_state()
             token = sync_state["change_token"]
 
-            if not quiet and not json_output:
+            if not quiet and not json_output and not cron_mode:
                 typer.echo("Running incremental sync...")
 
             try:
-                if not quiet and not json_output:
+                if not quiet and not json_output and not cron_mode:
                     # Use Rich progress bar
                     with Progress(
                         SpinnerColumn(),
@@ -318,6 +323,8 @@ def index(
                     output = stats.to_dict()
                     output["dry_run"] = dry_run
                     typer.echo(json.dumps(output, indent=2))
+                elif cron_mode:
+                    typer.echo(f"index: {stats.format_summary()}")
                 elif not quiet:
                     prefix = "[DRY RUN] " if dry_run else ""
                     typer.echo(f"{prefix}Sync complete: {stats.format_summary()}")
@@ -404,6 +411,8 @@ def index(
                     "errors": stats.errors,
                     "duration_seconds": stats.duration_seconds,
                 }))
+            elif cron_mode:
+                typer.echo(f"index: {stats.files_found} files, {stats.errors} errors")
             elif verbose:
                 typer.echo(
                     f"Index complete: {stats.files_found} files, "
@@ -508,6 +517,7 @@ def process(
     profile_name = cli_ctx.get("profile", "default")
     verbose = cli_ctx.get("verbose", False)
     json_output = cli_ctx.get("json_output", False)
+    cron_mode = cli_ctx.get("cron", False)
 
     if verbose:
         logging.basicConfig(
@@ -628,6 +638,8 @@ def process(
         if not files and not files_for_summary:
             if json_output:
                 typer.echo(json.dumps({"status": "complete", "processed": 0}))
+            elif cron_mode:
+                typer.echo("process: 0 files, 0 errors")
             elif verbose:
                 typer.echo("No files to process")
             raise typer.Exit(code=0)
@@ -869,6 +881,8 @@ def process(
                 "skipped": stats["skipped"],
                 "failed": stats["failed"],
             }, indent=2))
+        elif cron_mode:
+            typer.echo(f"process: {stats['processed']} files, {stats['failed']} errors")
         elif verbose:
             media_msg = f", {stats['media']} media" if stats["media"] > 0 else ""
             embed_msg = f", {stats['embedded']} embedded" if embed else ""
@@ -936,6 +950,7 @@ def embed(
     profile_name = cli_ctx.get("profile", "default")
     verbose = cli_ctx.get("verbose", False)
     json_output = cli_ctx.get("json_output", False)
+    cron_mode = cli_ctx.get("cron", False)
 
     if verbose:
         logging.basicConfig(
@@ -978,6 +993,8 @@ def embed(
         if not files:
             if json_output:
                 typer.echo(json.dumps({"status": "complete", "embedded": 0}))
+            elif cron_mode:
+                typer.echo("embed: 0 embedded, 0 errors")
             elif verbose:
                 typer.echo("No files to embed")
             raise typer.Exit(code=0)
@@ -1038,6 +1055,8 @@ def embed(
                 "skipped": stats["skipped"],
                 "failed": stats["failed"],
             }, indent=2))
+        elif cron_mode:
+            typer.echo(f"embed: {stats['embedded']} embedded, {stats['failed']} errors")
         elif verbose:
             typer.echo(
                 f"Embed complete: {stats['embedded']} embedded, "

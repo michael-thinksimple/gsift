@@ -761,7 +761,7 @@ class MediaExtractor:
                         f"Location: {folder_path}"
                     )
 
-                if video.audio is None:
+                if video.audio is None or video.audio.duration is None or video.audio.duration <= 0:
                     return self._handle_silent_video(filename, folder_path)
 
                 # Extract audio to temp WAV file (16kHz for Whisper)
@@ -770,7 +770,6 @@ class MediaExtractor:
                     str(audio_path),
                     codec="pcm_s16le",
                     fps=16000,
-                    verbose=False,
                     logger=None,
                 )
 
@@ -842,7 +841,7 @@ class MediaExtractor:
             return True
 
     def _transcribe_audio(self, audio_path: Path) -> str:
-        """Transcribe audio with Whisper.
+        """Transcribe audio with faster-whisper.
 
         Uses lazy model loading - first call downloads the model.
         Returns formatted transcription with segment timestamps.
@@ -853,25 +852,25 @@ class MediaExtractor:
         Returns:
             Formatted transcription with timestamps per segment
         """
-        import whisper
+        from faster_whisper import WhisperModel
 
         # Lazy load Whisper model
         if self._whisper_model is None:
             logger.info(f"Loading Whisper model: {self._whisper_model_name}")
-            self._whisper_model = whisper.load_model(self._whisper_model_name)
+            self._whisper_model = WhisperModel(self._whisper_model_name)
 
-        result = self._whisper_model.transcribe(str(audio_path))
+        segments_iter, _info = self._whisper_model.transcribe(str(audio_path))
 
         # Format with timestamps
         segments = []
-        for seg in result.get("segments", []):
-            start = self._format_time(seg["start"])
-            end = self._format_time(seg["end"])
-            text = seg["text"].strip()
+        for seg in segments_iter:
+            start = self._format_time(seg.start)
+            end = self._format_time(seg.end)
+            text = seg.text.strip()
             segments.append(f"[{start} -> {end}] {text}")
 
-        # Return formatted segments or raw text as fallback
-        return "\n".join(segments) if segments else result.get("text", "")
+        # Return formatted segments or empty string if no speech detected
+        return "\n".join(segments) if segments else ""
 
     @staticmethod
     def _format_time(seconds: float) -> str:

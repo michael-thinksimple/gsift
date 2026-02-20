@@ -1168,6 +1168,354 @@ def status(ctx: typer.Context) -> None:
         raise typer.Exit(code=1)
 
 
+@app.command(name="backfill-permissions")
+def backfill_permissions(
+    ctx: typer.Context,
+    file_id: Optional[str] = typer.Option(None, "--file-id", help="Specific file ID to fetch permissions for"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be done without making changes"),
+) -> None:
+    """Backfill permissions for indexed files that are missing them.
+
+    Fetches permissions via Drive API for files (especially Shared Drive files)
+    that were indexed without permission data.
+
+    Examples:
+        gsift backfill-permissions --file-id 1JqvSuGLdLgSHbgA9KnRdvdau87XY_nZh
+        gsift backfill-permissions
+        gsift backfill-permissions --dry-run
+    """
+    import logging
+    from googleapiclient.errors import HttpError
+    from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
+
+    from gsift.auth.oauth import OAuthManager
+    from gsift.core.config import ensure_data_dir
+    from gsift.core.drive import DriveService
+    from gsift.storage.metadata import SQLiteMetadataStore
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+    verbose = cli_ctx.get("verbose", False)
+
+    if verbose:
+        logging.basicConfig(level=logging.INFO)
+
+    try:
+        profile_config = config.profiles.get(profile_name)
+        if not profile_config:
+            error = GsiftError(code="PROFILE_NOT_FOUND", message=f"Profile '{profile_name}' not found")
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+        # Set up storage
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+
+        if not db_path.exists():
+            error = GsiftError(code="NO_INDEX", message="No index found. Run 'gsift index' first.")
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+        metadata_store = SQLiteMetadataStore(db_path)
+
+        # Get files without permissions (Shared Drive files)
+        from sqlalchemy import text
+        with metadata_store.engine.connect() as conn:
+            if file_id:
+                # Specific file
+                result = conn.execute(
+                    text("SELECT file_id, name, drive_id FROM files WHERE file_id = :fid"),
+                    {"fid": file_id}
+                )
+            else:
+                # All Shared Drive files without permissions
+                result = conn.execute(text("""
+                    SELECT f.file_id, f.name, f.drive_id
+                    FROM files f
+                    LEFT JOIN permissions p ON f.file_id = p.file_id
+                    WHERE f.drive_id IS NOT NULL
+                    GROUP BY f.file_id
+                    HAVING COUNT(p.id) = 0
+                """))
+            files_without_perms = list(result.fetchall())
+
+        total_files = len(files_without_perms)
+
+        if total_files == 0:
+            if json_output:
+                typer.echo(json.dumps({"status": "success", "message": "All files have permissions", "updated": 0}))
+            else:
+                typer.echo("All files already have permissions.")
+            raise typer.Exit(code=0)
+
+        if dry_run:
+            if json_output:
+                typer.echo(json.dumps({"status": "dry_run", "files_to_update": total_files}))
+            else:
+                typer.echo(f"Would fetch permissions for {total_files} files.")
+            raise typer.Exit(code=0)
+
+        # Set up Drive service with OAuth (need drive scope, not just identity)
+        oauth_manager = OAuthManager(
+            profile=profile_name,
+            client_secrets_path=Path(profile_config.oauth_client_secret).expanduser(),
+        )
+        credentials = oauth_manager.get_drive_credentials()
+        if not credentials:
+            if not json_output:
+                typer.echo("Drive access required - opening browser...")
+            try:
+                credentials = oauth_manager.login_for_drive()
+            except Exception as e:
+                error = GsiftError(code="AUTH_ERROR", message=f"OAuth login failed: {e}")
+                typer.echo(format_error(error, json_output), err=True)
+                raise typer.Exit(code=1)
+
+        drive_service = DriveService(oauth_credentials=credentials)
+
+        updated = 0
+        errors = 0
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            disable=json_output,
+        ) as progress:
+            task = progress.add_task("Fetching permissions...", total=total_files)
+
+            for file_id, name, drive_id in files_without_perms:
+                try:
+                    # Fetch permissions
+                    response = (
+                        drive_service.service.permissions()
+                        .list(
+                            fileId=file_id,
+                            supportsAllDrives=True,
+                            fields="permissions(id,type,role,emailAddress,domain,displayName,"
+                                   "expirationTime,deleted,permissionDetails)",
+                        )
+                        .execute()
+                    )
+                    permissions = response.get("permissions", [])
+
+                    if permissions:
+                        # Store permissions
+                        metadata_store.upsert_file_with_permissions(
+                            file_id=file_id,
+                            metadata={},  # Don't update metadata, just permissions
+                            permissions=permissions,
+                        )
+                        updated += 1
+
+                except HttpError as e:
+                    errors += 1
+                    if verbose:
+                        typer.echo(f"Error fetching permissions for {name}: {e}", err=True)
+
+                progress.update(task, advance=1)
+
+        if json_output:
+            typer.echo(json.dumps({
+                "status": "success",
+                "total_files": total_files,
+                "updated": updated,
+                "errors": errors,
+            }))
+        else:
+            typer.echo(f"Backfill complete: {updated} files updated, {errors} errors")
+
+        raise typer.Exit(code=0)
+
+    except typer.Exit:
+        raise
+    except Exception as e:
+        error = GsiftError(code="BACKFILL_ERROR", message=f"Failed to backfill permissions: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def info(
+    ctx: typer.Context,
+    file_id: str = typer.Argument(..., help="Google Drive file ID to look up"),
+) -> None:
+    """Show all information about a specific file.
+
+    Dumps complete metadata, processing status, permissions, summary,
+    and embedding information for a file in the index.
+
+    Examples:
+        gsift info 1JqvSuGLdLgSHbgA9KnRdvdau87XY_nZh
+        gsift --json info 1JqvSuGLdLgSHbgA9KnRdvdau87XY_nZh
+    """
+    from gsift.core.config import ensure_data_dir
+    from gsift.storage.metadata import SQLiteMetadataStore
+    from gsift.storage.models import ProcessingStatus
+    from sqlalchemy.orm import Session
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+
+    try:
+        # Set up storage
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+
+        if not db_path.exists():
+            error = GsiftError(code="NO_INDEX", message="No index found. Run 'gsift index' first.")
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+        metadata_store = SQLiteMetadataStore(db_path)
+
+        # Get file with permissions
+        file_data = metadata_store.get_file_with_permissions(file_id)
+        if not file_data:
+            error = GsiftError(code="FILE_NOT_FOUND", message=f"File not found in index: {file_id}")
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+        # Get processing status
+        with Session(metadata_store.engine) as session:
+            status = session.get(ProcessingStatus, file_id)
+            processing_data = None
+            if status:
+                processing_data = {
+                    "extraction_status": status.extraction_status,
+                    "extraction_error": status.extraction_error,
+                    "summary_status": status.summary_status,
+                    "summary_error": status.summary_error,
+                    "embedding_status": status.embedding_status,
+                    "embedding_error": status.embedding_error,
+                    "embedding_hash": status.embedding_hash,
+                    "attempts": status.attempts,
+                    "last_attempt": status.last_attempt.isoformat() if status.last_attempt else None,
+                }
+
+        # Get embedding info from ChromaDB
+        embedding_info = None
+        chroma_path = data_dir / "chroma"
+        if chroma_path.exists():
+            try:
+                import chromadb
+                client = chromadb.PersistentClient(path=str(chroma_path))
+                collection = client.get_collection("gsift_documents")
+                result = collection.get(
+                    ids=[file_id],
+                    include=["embeddings", "metadatas"]
+                )
+                if result["ids"]:
+                    emb = result["embeddings"]
+                    embedding_info = {
+                        "has_embedding": True,
+                        "dimensions": len(emb[0]) if emb is not None and len(emb) > 0 else 0,
+                        "chroma_metadata": result["metadatas"][0] if result["metadatas"] else None,
+                    }
+                else:
+                    embedding_info = {"has_embedding": False}
+            except Exception as e:
+                embedding_info = {"has_embedding": False, "error": str(e)}
+
+        # Build complete info
+        info_data = {
+            "file": file_data,
+            "processing": processing_data,
+            "embedding": embedding_info,
+        }
+
+        # Convert datetimes for JSON
+        def serialize(obj):
+            if hasattr(obj, "isoformat"):
+                return obj.isoformat()
+            return obj
+
+        if json_output:
+            typer.echo(json.dumps(info_data, default=serialize, indent=2))
+        else:
+            # Human-readable output
+            typer.echo(f"File Info (profile: {profile_name})")
+            typer.echo()
+            typer.echo("=== METADATA ===")
+            typer.echo(f"  ID:           {file_data['file_id']}")
+            typer.echo(f"  Name:         {file_data['name']}")
+            typer.echo(f"  Path:         {file_data['path']}")
+            typer.echo(f"  MIME Type:    {file_data['mime_type']}")
+            typer.echo(f"  Size:         {file_data['size_bytes']:,} bytes")
+            typer.echo(f"  Created:      {file_data['created_time']}")
+            typer.echo(f"  Modified:     {file_data['modified_time']}")
+            typer.echo(f"  MD5:          {file_data['md5_checksum']}")
+            typer.echo(f"  Drive Link:   {file_data['web_view_link']}")
+            typer.echo(f"  Indexed At:   {file_data['indexed_at']}")
+
+            typer.echo()
+            typer.echo("=== PROCESSING STATUS ===")
+            if processing_data:
+                typer.echo(f"  Extraction:   {processing_data['extraction_status'] or 'pending'}")
+                if processing_data['extraction_error']:
+                    typer.echo(f"    Error:      {processing_data['extraction_error']}")
+                typer.echo(f"  Summary:      {processing_data['summary_status'] or 'pending'}")
+                if processing_data['summary_error']:
+                    typer.echo(f"    Error:      {processing_data['summary_error']}")
+                typer.echo(f"  Embedding:    {processing_data['embedding_status'] or 'pending'}")
+                if processing_data['embedding_error']:
+                    typer.echo(f"    Error:      {processing_data['embedding_error']}")
+                typer.echo(f"  Attempts:     {processing_data['attempts']}")
+                typer.echo(f"  Last Attempt: {processing_data['last_attempt']}")
+            else:
+                typer.echo("  No processing status (not yet processed)")
+
+            typer.echo()
+            typer.echo("=== SUMMARY ===")
+            if file_data.get('summary'):
+                typer.echo(file_data['summary'])
+            else:
+                typer.echo("  (no summary)")
+
+            typer.echo()
+            typer.echo("=== PERMISSIONS ===")
+            perms = file_data.get('permissions', [])
+            if perms:
+                for p in perms:
+                    role = p['role']
+                    ptype = p['type']
+                    if ptype == 'user':
+                        typer.echo(f"  {role}: {p['email_address']} (user)")
+                    elif ptype == 'group':
+                        typer.echo(f"  {role}: {p['email_address']} (group)")
+                    elif ptype == 'domain':
+                        typer.echo(f"  {role}: {p['domain']} (domain)")
+                    elif ptype == 'anyone':
+                        typer.echo(f"  {role}: anyone")
+                    else:
+                        typer.echo(f"  {role}: {ptype}")
+            else:
+                typer.echo("  (no permissions recorded)")
+
+            typer.echo()
+            typer.echo("=== EMBEDDING ===")
+            if embedding_info and embedding_info.get("has_embedding"):
+                typer.echo(f"  Stored:       Yes")
+                typer.echo(f"  Dimensions:   {embedding_info['dimensions']}")
+            else:
+                typer.echo("  Stored:       No")
+                if embedding_info and embedding_info.get("error"):
+                    typer.echo(f"  Error:        {embedding_info['error']}")
+
+        raise typer.Exit(code=0)
+
+    except typer.Exit:
+        raise
+    except Exception as e:
+        error = GsiftError(code="INFO_ERROR", message=f"Failed to get file info: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def doctor(ctx: typer.Context) -> None:
     """Check system health and configuration.
@@ -1506,7 +1854,7 @@ def doctor(ctx: typer.Context) -> None:
     raise typer.Exit(code=0 if fail_count == 0 else 1)
 
 
-@app.command()
+@app.command(context_settings={"allow_interspersed_args": True, "ignore_unknown_options": True})
 def search(
     ctx: typer.Context,
     query: str = typer.Argument(..., help="Search query (natural language)"),
@@ -1550,7 +1898,7 @@ def search(
     config = cli_ctx.get("config")
     profile_name = cli_ctx.get("profile", "default")
     verbose = cli_ctx.get("verbose", False)
-    json_output = cli_ctx.get("json_output", False)
+    json_output = cli_ctx.get("json_output", False) or "--json" in sys.argv
 
     if verbose:
         logging.basicConfig(

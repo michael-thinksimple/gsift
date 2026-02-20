@@ -19,6 +19,7 @@ OAUTH_SCOPES = [
 # Drive scope for OAuth-based indexing (when no service account available)
 OAUTH_DRIVE_SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.metadata.readonly",
 ]
 
 
@@ -224,8 +225,15 @@ class OAuthManager:
         Returns:
             Credentials after successful authorization.
         """
-        # Generate authorization URL
-        auth_url, _ = flow.authorization_url(prompt="consent")
+        # Use loopback redirect for manual flow
+        redirect_uri = "http://localhost"
+        flow.redirect_uri = redirect_uri
+
+        # Generate authorization URL with explicit redirect_uri
+        auth_url, _ = flow.authorization_url(
+            prompt="consent",
+            access_type="offline",
+        )
 
         print("\nPlease visit this URL to authorize access:")
         print(f"\n  {auth_url}\n")

@@ -148,6 +148,65 @@ class DriveIndexer:
         self.verbose = verbose
         self._stats = CrawlStats()
 
+    def _resolve_permissions(self, file_item: dict) -> list[dict]:
+        """Get permissions for a file, fetching separately if needed.
+
+        For Shared Drive files, permissions often aren't returned inline
+        with files.list(), so we fetch them via permissions.list().
+
+        Args:
+            file_item: File metadata from files.list().
+
+        Returns:
+            List of permission dictionaries.
+        """
+        # Check if permissions were returned inline
+        inline_perms = file_item.get("permissions", [])
+        if inline_perms:
+            return inline_perms
+
+        # For Shared Drive files without inline permissions, fetch separately
+        if file_item.get("driveId"):
+            return self._get_file_permissions(file_item["id"])
+
+        return []
+
+    @retry(
+        retry=retry_if_exception(is_retryable_error),
+        wait=wait_random_exponential(multiplier=1, min=1, max=60),
+        stop=stop_after_attempt(6),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        reraise=True,
+    )
+    def _get_file_permissions(self, file_id: str) -> list[dict]:
+        """Fetch permissions for a file separately.
+
+        Required for Shared Drive files where permissions aren't returned
+        inline with files.list().
+
+        Args:
+            file_id: Google Drive file ID.
+
+        Returns:
+            List of permission dictionaries.
+        """
+        try:
+            response = (
+                self.drive.service.permissions()
+                .list(
+                    fileId=file_id,
+                    supportsAllDrives=True,
+                    fields="permissions(id,type,role,emailAddress,domain,displayName,"
+                           "expirationTime,deleted,permissionDetails)",
+                )
+                .execute()
+            )
+            return response.get("permissions", [])
+        except HttpError as e:
+            # Log but don't fail - permissions are non-critical
+            logger.debug(f"Could not fetch permissions for {file_id}: {e}")
+            return []
+
     @retry(
         retry=retry_if_exception(is_retryable_error),
         wait=wait_random_exponential(multiplier=1, min=1, max=60),
@@ -267,7 +326,7 @@ class DriveIndexer:
                                 "md5_checksum": file_item.get("md5Checksum"),
                                 "web_view_link": file_item.get("webViewLink"),
                             },
-                            permissions=file_item.get("permissions", []),
+                            permissions=self._resolve_permissions(file_item),
                         )
 
                     # Queue child folders

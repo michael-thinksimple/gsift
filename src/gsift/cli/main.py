@@ -239,8 +239,8 @@ def index(
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
-    # Extract folder IDs from paths/URLs
-    folder_ids = []
+    # Extract folder IDs and labels from paths/URLs
+    root_folders: list[tuple[str, str]] = []  # (folder_id, label)
     for path_config in index_paths:
         folder_id = extract_drive_id(path_config.path)
         if not folder_id:
@@ -251,7 +251,7 @@ def index(
             )
             typer.echo(format_error(error, json_output), err=True)
             raise typer.Exit(code=1)
-        folder_ids.append(folder_id)
+        root_folders.append((folder_id, path_config.label))
 
     try:
         # Create Drive service (service account or OAuth)
@@ -382,13 +382,13 @@ def index(
                         "status": "dry_run",
                         "mode": "full",
                         "message": "Full index would be performed",
-                        "paths": len(folder_ids),
+                        "paths": len(root_folders),
                     }))
                 else:
                     typer.echo("[DRY RUN] Would perform full index")
                 raise typer.Exit(code=0)
 
-            stats = indexer.crawl(folder_ids)
+            stats = indexer.crawl(root_folders)
 
             # Get new token after full crawl
             new_token = drive.get_start_page_token()

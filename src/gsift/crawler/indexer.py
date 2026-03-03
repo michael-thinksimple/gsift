@@ -66,6 +66,7 @@ def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
         return None
 
 FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+SHORTCUT_MIME_TYPE = "application/vnd.google-apps.shortcut"
 
 
 def is_retryable_error(exception: BaseException) -> bool:
@@ -329,7 +330,7 @@ class DriveIndexer:
                             permissions=self._resolve_permissions(file_item),
                         )
 
-                    # Queue child folders
+                    # Queue child folders (but not shortcuts - they can cause loops)
                     if file_item["mimeType"] == FOLDER_MIME_TYPE:
                         child_task = FolderTask(
                             folder_id=file_item["id"],
@@ -368,11 +369,15 @@ class DriveIndexer:
             logger.error(f"Failed to process folder {task.path}: {e}")
             raise
 
-    def crawl(self, root_folder_ids: list[str]) -> CrawlStats:
+    def crawl(
+        self,
+        root_folders: list[tuple[str, str]],
+    ) -> CrawlStats:
         """Crawl specified Drive folders using BFS.
 
         Args:
-            root_folder_ids: List of folder IDs to crawl.
+            root_folders: List of (folder_id, label) tuples. The label is used
+                as the root path prefix (e.g., "My Drive" -> "/My Drive/...").
 
         Returns:
             CrawlStats with summary of crawl results.
@@ -382,11 +387,28 @@ class DriveIndexer:
         # Initialize queue with root folders
         queue: deque[FolderTask] = deque()
 
-        for folder_id in root_folder_ids:
+        for folder_id, label in root_folders:
+            # Use label as root path prefix
+            root_path = f"/{label}/"
+
+            # Store root folder itself so incremental sync can find it
+            if self.metadata_store:
+                self.metadata_store.upsert_file_with_permissions(
+                    file_id=folder_id,
+                    metadata={
+                        "name": label,
+                        "mime_type": FOLDER_MIME_TYPE,
+                        "path": root_path,
+                        "parent_id": None,
+                        "drive_id": folder_id if _is_shared_drive_id(folder_id) else None,
+                    },
+                    permissions=[],  # Root permissions inherited by children
+                )
+
             # Check if already completed (resume case)
             if not self.checkpoint.is_completed(folder_id):
-                task = FolderTask(folder_id=folder_id, path="/", depth=0)
-                self.checkpoint.add_folder(folder_id, "/", 0)
+                task = FolderTask(folder_id=folder_id, path=root_path, depth=0)
+                self.checkpoint.add_folder(folder_id, root_path, 0)
                 queue.append(task)
 
         # Also add any pending folders from previous run (resume)

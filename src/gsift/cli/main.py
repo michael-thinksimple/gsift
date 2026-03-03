@@ -1873,6 +1873,181 @@ def doctor(ctx: typer.Context) -> None:
     raise typer.Exit(code=0 if fail_count == 0 else 1)
 
 
+# MIME type shortcuts for list command
+_LIST_MIME_TYPE_SHORTCUTS = {
+    "doc": "application/vnd.google-apps.document",
+    "sheet": "application/vnd.google-apps.spreadsheet",
+    "slide": "application/vnd.google-apps.presentation",
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+
+@app.command()
+def list(
+    ctx: typer.Context,
+    folder: Optional[str] = typer.Option(
+        None, "--folder", "-f", help="List files under folder path"
+    ),
+    type_filter: Optional[str] = typer.Option(
+        None, "--type", "-t", help="Filter by type (doc, sheet, pdf, etc.)"
+    ),
+    limit: int = typer.Option(
+        100, "--limit", "-n", help="Maximum files to return"
+    ),
+    offset: int = typer.Option(
+        0, "--offset", help="Skip first N files (for pagination)"
+    ),
+    include_summary: bool = typer.Option(
+        False, "--include-summary", "-s", help="Include summaries in output"
+    ),
+) -> None:
+    """List indexed files with optional folder and type filters.
+
+    Requires authentication via 'gsift auth login' first.
+    Results are filtered to files you have permission to access.
+
+    Examples:
+        gsift list
+        gsift list --folder "/Finance"
+        gsift list --type pdf --limit 50
+        gsift list -f "/Projects" -t doc
+    """
+    from pathlib import Path
+
+    from gsift.auth import OAuthManager
+    from gsift.core.config import ensure_data_dir
+    from gsift.search.permission_filter import can_access_file, extract_user_domain
+    from gsift.storage.metadata import SQLiteMetadataStore
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False) or "--json" in sys.argv
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Check authentication
+    client_secrets_path = None
+    if profile_config.oauth_client_secret:
+        client_secrets_path = Path(profile_config.oauth_client_secret)
+
+    oauth = OAuthManager(profile_name, client_secrets_path)
+
+    if not oauth.is_authenticated:
+        error = GsiftError(
+            code="AUTH_REQUIRED",
+            message="Authentication required for list",
+            details={"hint": "Run 'gsift auth login' first"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    user_email = oauth.get_user_email()
+    if not user_email:
+        error = GsiftError(
+            code="AUTH_ERROR",
+            message="Could not determine user email from credentials",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    user_domain = extract_user_domain(user_email)
+
+    try:
+        # Set up metadata store
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+        metadata_store = SQLiteMetadataStore(db_path)
+
+        # Expand type shortcut
+        mime_type = None
+        if type_filter:
+            mime_type = _LIST_MIME_TYPE_SHORTCUTS.get(type_filter.lower(), type_filter)
+
+        # Fetch files with buffer for permission filtering
+        fetch_limit = (limit + offset) * 3
+        files = metadata_store.list_files(
+            folder=folder,
+            mime_type=mime_type,
+            limit=fetch_limit,
+            offset=0,
+        )
+
+        # Filter by permissions
+        accessible_files = []
+        skipped = 0
+        for f in files:
+            permissions = f.get("permissions", [])
+            if not can_access_file(user_email, user_domain, permissions):
+                continue
+
+            # Handle offset
+            if skipped < offset:
+                skipped += 1
+                continue
+
+            accessible_files.append(f)
+            if len(accessible_files) >= limit:
+                break
+
+        # Output results
+        if json_output:
+            result_dicts = [
+                {
+                    "file_id": f["file_id"],
+                    "name": f["name"],
+                    "path": f["path"],
+                    "mime_type": f["mime_type"],
+                    "web_view_link": f.get("web_view_link"),
+                    "created_time": f["created_time"].isoformat() if f.get("created_time") else None,
+                    "modified_time": f["modified_time"].isoformat() if f.get("modified_time") else None,
+                    "size_bytes": f.get("size_bytes"),
+                    **({"summary": f.get("summary")} if include_summary and f.get("summary") else {}),
+                }
+                for f in accessible_files
+            ]
+            typer.echo(format_response(
+                result_dicts,
+                offset=offset,
+                extra={"user": user_email, "folder": folder, "type": type_filter},
+            ))
+        else:
+            if not accessible_files:
+                typer.echo("No files found.")
+            else:
+                typer.echo(f"Found {len(accessible_files)} file(s):\n")
+                for i, f in enumerate(accessible_files, 1):
+                    typer.echo(f"{i}. {f['name']}")
+                    typer.echo(f"   Path: {f['path']}")
+                    if f.get("web_view_link"):
+                        typer.echo(f"   Link: {f['web_view_link']}")
+                    if include_summary and f.get("summary"):
+                        summary = f["summary"][:200] + "..." if len(f["summary"]) > 200 else f["summary"]
+                        typer.echo(f"   Summary: {summary}")
+                    typer.echo()
+
+        raise typer.Exit(code=0)
+
+    except typer.Exit:
+        raise
+    except Exception as e:
+        error = GsiftError(
+            code="LIST_ERROR",
+            message=str(e),
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 @app.command(context_settings={"allow_interspersed_args": True, "ignore_unknown_options": True})
 def search(
     ctx: typer.Context,

@@ -642,3 +642,94 @@ class SQLiteMetadataStore:
             if entry:
                 session.delete(entry)
                 session.commit()
+
+    def list_files(
+        self,
+        folder: Optional[str] = None,
+        mime_type: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[dict]:
+        """List files with optional folder and type filters.
+
+        Args:
+            folder: Filter by folder path prefix (e.g., "/Finance").
+            mime_type: Filter by MIME type.
+            limit: Maximum files to return.
+            offset: Skip first N files.
+
+        Returns:
+            List of file dicts with permissions included.
+        """
+        with Session(self.engine) as session:
+            query = session.query(File).options(joinedload(File.permissions))
+
+            # Exclude folders from listing
+            query = query.filter(File.mime_type != "application/vnd.google-apps.folder")
+
+            if folder:
+                # Match folder path prefix
+                query = query.filter(File.path.like(f"{folder}%"))
+
+            if mime_type:
+                query = query.filter(File.mime_type == mime_type)
+
+            # Order by path for consistent results
+            query = query.order_by(File.path, File.name)
+
+            # Apply pagination
+            query = query.offset(offset).limit(limit)
+
+            results = []
+            for f in query.all():
+                results.append({
+                    "file_id": f.file_id,
+                    "name": f.name,
+                    "mime_type": f.mime_type,
+                    "path": f.path,
+                    "size_bytes": f.size_bytes,
+                    "created_time": f.created_time,
+                    "modified_time": f.modified_time,
+                    "web_view_link": f.web_view_link,
+                    "summary": f.summary,
+                    "permissions": [
+                        {
+                            "type": p.type,
+                            "role": p.role,
+                            "email_address": p.email_address,
+                            "domain": p.domain,
+                        }
+                        for p in f.permissions
+                    ],
+                })
+            return results
+
+    def count_files(
+        self,
+        folder: Optional[str] = None,
+        mime_type: Optional[str] = None,
+    ) -> int:
+        """Count files matching filters.
+
+        Args:
+            folder: Filter by folder path prefix.
+            mime_type: Filter by MIME type.
+
+        Returns:
+            Count of matching files.
+        """
+        from sqlalchemy import func
+
+        with Session(self.engine) as session:
+            query = session.query(func.count(File.file_id))
+
+            # Exclude folders
+            query = query.filter(File.mime_type != "application/vnd.google-apps.folder")
+
+            if folder:
+                query = query.filter(File.path.like(f"{folder}%"))
+
+            if mime_type:
+                query = query.filter(File.mime_type == mime_type)
+
+            return query.scalar() or 0

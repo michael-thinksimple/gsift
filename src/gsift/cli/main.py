@@ -2230,12 +2230,13 @@ def search(
 
 @auth_app.callback(invoke_without_command=True)
 def auth_status(ctx: typer.Context) -> None:
-    """Show current authentication status.
+    """Show current authentication status for both search and indexing.
 
     When called without subcommand (just 'gsift auth'), displays
-    the currently authenticated user's email or indicates not authenticated.
+    the authenticated accounts for both search (identity) and indexing (Drive).
     """
     from gsift.auth import OAuthManager
+    from gsift.core.drive import DriveService
 
     # Skip if subcommand invoked
     if ctx.invoked_subcommand is not None:
@@ -2254,26 +2255,49 @@ def auth_status(ctx: typer.Context) -> None:
 
     oauth = OAuthManager(profile_name, client_secrets_path)
 
+    # Get search identity
+    search_email = None
     if oauth.is_authenticated:
         identity = oauth.get_user_identity()
-        if json_output:
-            typer.echo(json.dumps({
-                "authenticated": True,
-                "email": identity.get("email") if identity else None,
-                "name": identity.get("name") if identity else None,
-                "profile": profile_name,
-            }))
-        else:
-            email = identity.get("email") if identity else "unknown"
-            typer.echo(f"Authenticated as: {email}")
+        search_email = identity.get("email") if identity else None
+
+    # Get indexing identity
+    index_email = None
+    drive_creds = oauth.get_drive_credentials()
+    if drive_creds:
+        try:
+            drive = DriveService(oauth_credentials=drive_creds)
+            about = drive.service.about().get(fields="user").execute()
+            index_email = about["user"]["emailAddress"]
+        except Exception:
+            pass  # Token might be invalid
+
+    if json_output:
+        typer.echo(json.dumps({
+            "profile": profile_name,
+            "search": {
+                "authenticated": search_email is not None,
+                "email": search_email,
+            },
+            "index": {
+                "authenticated": index_email is not None,
+                "email": index_email,
+            },
+        }))
     else:
-        if json_output:
-            typer.echo(json.dumps({
-                "authenticated": False,
-                "profile": profile_name,
-            }))
+        typer.echo(f"Authentication Status (profile: {profile_name})\n")
+        if search_email:
+            typer.echo(f"  Search as:  {search_email}")
         else:
-            typer.echo("Not authenticated. Run 'gsift auth login' to authenticate.")
+            typer.echo("  Search as:  Not authenticated (run 'gsift auth login')")
+
+        if index_email:
+            typer.echo(f"  Index as:   {index_email}")
+        else:
+            typer.echo("  Index as:   Not authenticated (run 'gsift auth login-index')")
+
+        if search_email and index_email and search_email != index_email:
+            typer.echo(f"\n  Note: Search and index identities differ!")
 
 
 @auth_app.command()
@@ -2339,9 +2363,88 @@ def login(ctx: typer.Context) -> None:
         raise typer.Exit(code=1)
 
 
+@auth_app.command(name="login-index")
+def login_index(ctx: typer.Context) -> None:
+    """Authenticate for indexing (Drive access, opens browser).
+
+    This is separate from 'gsift auth login' which authenticates for search.
+    Use this to change which account is used for crawling Drive files.
+
+    Examples:
+        gsift auth login-index
+        gsift auth login-index --profile work
+    """
+    from gsift.auth import OAuthManager
+    from gsift.core.drive import DriveService
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+    config = cli_ctx.get("config")
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found in config",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Check client secrets path
+    if not profile_config.oauth_client_secret:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"No oauth_client_secret configured for profile '{profile_name}'",
+            details={"hint": "Add oauth_client_secret path to your config.yaml profile"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    client_secrets_path = Path(profile_config.oauth_client_secret).expanduser()
+    oauth = OAuthManager(profile_name, client_secrets_path)
+
+    try:
+        if not json_output:
+            typer.echo("Opening browser for Drive access authorization...")
+
+        creds = oauth.login_for_drive()
+
+        # Get the email from Drive API
+        drive = DriveService(oauth_credentials=creds)
+        about = drive.service.about().get(fields="user").execute()
+        email = about["user"]["emailAddress"]
+
+        if json_output:
+            typer.echo(json.dumps({
+                "status": "success",
+                "email": email,
+                "profile": profile_name,
+                "scope": "indexing",
+            }))
+        else:
+            typer.echo(f"Successfully authenticated for indexing as: {email}")
+
+        raise typer.Exit(code=0)
+
+    except typer.Exit:
+        raise
+
+    except FileNotFoundError as e:
+        error = GsiftError(code="FILE_NOT_FOUND", message=str(e))
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(code="AUTH_ERROR", message=f"Authentication failed: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 @auth_app.command()
 def logout(ctx: typer.Context) -> None:
-    """Remove stored authentication credentials."""
+    """Remove stored authentication credentials (both search and index)."""
     from gsift.auth import OAuthManager
 
     cli_ctx = get_ctx(ctx)
@@ -2351,13 +2454,18 @@ def logout(ctx: typer.Context) -> None:
     oauth = OAuthManager(profile_name)
     oauth.logout()
 
+    # Also remove Drive token
+    drive_token = oauth.drive_token_path
+    if drive_token.exists():
+        drive_token.unlink()
+
     if json_output:
         typer.echo(json.dumps({
             "status": "success",
             "profile": profile_name,
         }))
     else:
-        typer.echo("Logged out successfully.")
+        typer.echo("Logged out successfully (search and index credentials removed).")
 
     raise typer.Exit(code=0)
 

@@ -1544,9 +1544,9 @@ def doctor(ctx: typer.Context) -> None:
 
     Checks performed:
     - Config file validity
-    - Service account file accessibility
-    - Drive API connectivity (if service account configured)
-    - OAuth token validity (if authenticated)
+    - Profile existence
+    - Index authentication (service account OR OAuth Drive)
+    - Search authentication (OAuth identity)
     - Database integrity
     - Vector store status
 
@@ -1607,104 +1607,76 @@ def doctor(ctx: typer.Context) -> None:
             message=f"Profile '{profile_name}' found",
         ))
 
-    # Check 3: Service account (if profile exists)
+    # Check 3: Index authentication (service account OR OAuth Drive)
     if profile_config:
-        if not profile_config.service_account:
+        from gsift.auth import OAuthManager
+        from gsift.core.drive import DriveService
+
+        client_secrets_path = None
+        if profile_config.oauth_client_secret:
+            client_secrets_path = Path(profile_config.oauth_client_secret)
+
+        oauth = OAuthManager(profile_name, client_secrets_path)
+        index_email = None
+        index_method = None
+
+        # Try service account first if configured
+        if profile_config.service_account:
+            sa_path = Path(profile_config.service_account)
+            if sa_path.exists():
+                try:
+                    from gsift.core.drive import create_drive_service
+                    drive = create_drive_service(profile_config.service_account)
+                    about = drive.service.about().get(fields="user").execute()
+                    index_email = about["user"]["emailAddress"]
+                    index_method = "service_account"
+                except Exception:
+                    pass  # Fall through to OAuth
+
+        # Try OAuth Drive credentials if no service account
+        if not index_email:
+            drive_creds = oauth.get_drive_credentials()
+            if drive_creds:
+                try:
+                    drive = DriveService(oauth_credentials=drive_creds)
+                    about = drive.service.about().get(fields="user").execute()
+                    index_email = about["user"]["emailAddress"]
+                    index_method = "oauth"
+                except Exception:
+                    pass  # Token might be invalid
+
+        if index_email:
             checks.append(HealthCheck(
-                name="service_account",
-                status="warn",
-                message="No service account configured",
-                details={"hint": "Service account required for indexing"},
+                name="index_auth",
+                status="pass",
+                message=f"Index authenticated as {index_email}",
+                details={"email": index_email, "method": index_method},
             ))
         else:
-            sa_path = Path(profile_config.service_account)
-            if not sa_path.exists():
-                checks.append(HealthCheck(
-                    name="service_account",
-                    status="fail",
-                    message="Service account file not found",
-                    details={"path": str(sa_path)},
-                ))
-            else:
-                # Try to validate JSON structure
-                try:
-                    import json as json_module
-                    with open(sa_path) as f:
-                        sa_data = json_module.load(f)
-                    if "type" in sa_data and sa_data["type"] == "service_account":
-                        checks.append(HealthCheck(
-                            name="service_account",
-                            status="pass",
-                            message="Service account file valid",
-                            details={"path": str(sa_path)},
-                        ))
-                    else:
-                        checks.append(HealthCheck(
-                            name="service_account",
-                            status="fail",
-                            message="File is not a service account JSON",
-                            details={"path": str(sa_path)},
-                        ))
-                except Exception as e:
-                    checks.append(HealthCheck(
-                        name="service_account",
-                        status="fail",
-                        message=f"Cannot read service account: {e}",
-                        details={"path": str(sa_path)},
-                    ))
-
-    # Check 4: Drive API connectivity (if service account valid)
-    sa_check = next((c for c in checks if c.name == "service_account"), None)
-    if sa_check and sa_check.status == "pass" and profile_config:
-        try:
-            from gsift.core.drive import create_drive_service
-            drive = create_drive_service(profile_config.service_account)
-            # Light API call
-            drive.service.about().get(fields="user").execute()
             checks.append(HealthCheck(
-                name="drive_api",
-                status="pass",
-                message="Drive API connection successful",
-            ))
-        except Exception as e:
-            checks.append(HealthCheck(
-                name="drive_api",
-                status="fail",
-                message=f"Drive API connection failed: {e}",
-                details={"error": str(e)},
+                name="index_auth",
+                status="warn",
+                message="Not authenticated (run 'gsift auth login-index')",
+                details={"hint": "Index auth required for crawling Drive"},
             ))
 
-    # Check 5: OAuth tokens
+    # Check 4: Search authentication (OAuth identity)
     if profile_config:
-        try:
-            from gsift.auth import OAuthManager
-            client_secrets_path = None
-            if profile_config.oauth_client_secret:
-                client_secrets_path = Path(profile_config.oauth_client_secret)
-
-            oauth = OAuthManager(profile_name, client_secrets_path)
-            if oauth.is_authenticated:
-                identity = oauth.get_user_identity()
-                email = identity.get("email") if identity else "unknown"
-                checks.append(HealthCheck(
-                    name="oauth_token",
-                    status="pass",
-                    message=f"OAuth authenticated as {email}",
-                    details={"email": email},
-                ))
-            else:
-                checks.append(HealthCheck(
-                    name="oauth_token",
-                    status="warn",
-                    message="Not authenticated (run 'gsift auth login')",
-                    details={"hint": "OAuth required for search"},
-                ))
-        except Exception as e:
+        if oauth.is_authenticated:
+            identity = oauth.get_user_identity()
+            email = identity.get("email") if identity else "unknown"
             checks.append(HealthCheck(
-                name="oauth_token",
-                status="fail",
-                message=f"OAuth check failed: {e}",
-                details={"error": str(e)},
+                name="search_auth",
+                status="pass",
+                message=f"Search authenticated as {email}",
+                details={"email": email},
+            ))
+        else:
+            checks.append(HealthCheck(
+                name="search_auth",
+                status="warn",
+                message="Not authenticated (run 'gsift auth login')",
+                details={"hint": "Search auth required for permission filtering"},
             ))
 
     # Check 6: Database

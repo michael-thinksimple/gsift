@@ -51,6 +51,18 @@ MIME_TO_FORMAT = {
     PLAIN_TEXT_MIME: InputFormat.MD,  # Treat plain text as markdown
 }
 
+# Map MIME types to file extensions for temp files
+MIME_TO_EXTENSION = {
+    PDF_MIME: ".pdf",
+    DOCX_MIME: ".docx",
+    XLSX_MIME: ".xlsx",
+    PPTX_MIME: ".pptx",
+    CSV_MIME: ".csv",
+    HTML_MIME: ".html",
+    MARKDOWN_MIME: ".md",
+    PLAIN_TEXT_MIME: ".txt",
+}
+
 
 class BinaryExtractor:
     """Extract content from binary files via Docling.
@@ -117,7 +129,7 @@ class BinaryExtractor:
                 )
 
             # Write to temp file for Docling
-            suffix = ".pdf" if mime_type == PDF_MIME else ".docx"
+            suffix = MIME_TO_EXTENSION.get(mime_type, ".bin")
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
                 tmp.write(content_bytes)
                 tmp_path = Path(tmp.name)

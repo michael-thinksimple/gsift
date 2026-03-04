@@ -260,176 +260,190 @@ def index(
         else:
             drive = create_drive_service(service_account_path=profile_config.service_account)
 
-        # Set up storage
+        # Acquire lock to prevent duplicate instances
         data_dir = ensure_data_dir(profile_name)
-        db_path = data_dir / "metadata.db"
 
-        metadata_store = SQLiteMetadataStore(db_path)
-        metadata_store.initialize()
+        from gsift.core.lock import acquire_lock
 
-        # Compute path hash for change detection
-        path_hash = hash_paths([p.path for p in index_paths])
-
-        # Determine sync mode
-        sync = IncrementalSync(
-            drive_service=drive,
-            metadata_store=metadata_store,
-            indexed_paths=[p.path for p in index_paths],
-            verbose=verbose,
-        )
-
-        can_incremental, reason = sync.should_do_incremental(force_full=full)
-
-        if can_incremental:
-            # Incremental sync
-            sync_state = metadata_store.get_sync_state()
-            token = sync_state["change_token"]
-
-            if not quiet and not json_output and not cron_mode:
-                typer.echo("Running incremental sync...")
-
-            try:
-                if not quiet and not json_output and not cron_mode:
-                    # Use Rich progress bar
-                    with Progress(
-                        SpinnerColumn(),
-                        TextColumn("[progress.description]{task.description}"),
-                        BarColumn(),
-                        TaskProgressColumn(),
-                        disable=dry_run,  # No progress for dry run
-                    ) as progress:
-                        task = progress.add_task("Syncing changes...", total=None)
-                        stats, new_token = sync.sync(token, dry_run=dry_run)
-                        progress.update(task, completed=True, total=1)
-                else:
-                    stats, new_token = sync.sync(token, dry_run=dry_run)
-
-                # Update sync state (only if not dry-run and got new token)
-                if not dry_run and new_token:
-                    metadata_store.update_sync_state(
-                        change_token=new_token,
-                        last_sync_time=datetime.utcnow(),
-                        indexed_path_hash=path_hash,
-                    )
-
-                # Process retry queue
-                if not dry_run:
-                    retried = sync.process_retry_queue()
-                    if retried > 0 and verbose:
-                        typer.echo(f"Retried {retried} previously failed files")
-
-                # Output results
-                if json_output:
-                    output = stats.to_dict()
-                    output["dry_run"] = dry_run
-                    typer.echo(json.dumps(output, indent=2))
-                elif cron_mode:
-                    typer.echo(f"index: {stats.format_summary()}")
+        with acquire_lock(data_dir, "index") as lock:
+            if not lock.acquired:
+                if cron_mode:
+                    typer.echo("index: skipped (locked)")
+                elif json_output:
+                    typer.echo(json.dumps({"status": "skipped", "reason": "locked"}))
                 elif not quiet:
-                    prefix = "[DRY RUN] " if dry_run else ""
-                    typer.echo(f"{prefix}Sync complete: {stats.format_summary()}")
-                    if stats.failed > 0:
-                        typer.echo(f"  {stats.failed} failed (will retry on next sync)", err=True)
+                    typer.echo(lock.message)
+                raise typer.Exit(code=0)
 
-                raise typer.Exit(code=0 if stats.failed == 0 else 1)
+            # Set up storage
+            db_path = data_dir / "metadata.db"
 
-            except HttpError as e:
-                if e.resp.status == 410:
-                    # Token expired - fall back to full
-                    if not quiet:
-                        typer.echo(
-                            "Warning: Change token expired. Performing full re-index.",
-                            err=True,
-                        )
-                    can_incremental = False
-                    reason = "Token expired (410 error)"
-                    # Clear the invalid sync state
-                    metadata_store.clear_sync_state()
-                else:
-                    raise
+            metadata_store = SQLiteMetadataStore(db_path)
+            metadata_store.initialize()
 
-        if not can_incremental:
-            # Full crawl
-            if not quiet and not json_output:
-                if reason:
-                    typer.echo(f"Note: {reason}", err=True)
-                typer.echo("Running full index...")
+            # Compute path hash for change detection
+            path_hash = hash_paths([p.path for p in index_paths])
 
-            # Set up checkpoint store
-            checkpoint_db = data_dir / "checkpoints.db"
-            crawl_id = None
-            if resume:
-                # Try to find existing crawl to resume
-                temp_store = CheckpointStore(checkpoint_db)
-                crawl_id = temp_store.get_latest_crawl_id()
-                if crawl_id and verbose:
-                    typer.echo(f"Resuming crawl: {crawl_id}")
-
-            checkpoint_store = CheckpointStore(checkpoint_db, crawl_id)
-
-            # Create indexer
-            indexer = DriveIndexer(
+            # Determine sync mode
+            sync = IncrementalSync(
                 drive_service=drive,
-                checkpoint_store=checkpoint_store,
                 metadata_store=metadata_store,
+                indexed_paths=[p.path for p in index_paths],
                 verbose=verbose,
             )
 
-            # Run crawl
-            if dry_run:
+            can_incremental, reason = sync.should_do_incremental(force_full=full)
+
+            if can_incremental:
+                # Incremental sync
+                sync_state = metadata_store.get_sync_state()
+                token = sync_state["change_token"]
+
+                if not quiet and not json_output and not cron_mode:
+                    typer.echo("Running incremental sync...")
+
+                try:
+                    if not quiet and not json_output and not cron_mode:
+                        # Use Rich progress bar
+                        with Progress(
+                            SpinnerColumn(),
+                            TextColumn("[progress.description]{task.description}"),
+                            BarColumn(),
+                            TaskProgressColumn(),
+                            disable=dry_run,  # No progress for dry run
+                        ) as progress:
+                            task = progress.add_task("Syncing changes...", total=None)
+                            stats, new_token = sync.sync(token, dry_run=dry_run)
+                            progress.update(task, completed=True, total=1)
+                    else:
+                        stats, new_token = sync.sync(token, dry_run=dry_run)
+
+                    # Update sync state (only if not dry-run and got new token)
+                    if not dry_run and new_token:
+                        metadata_store.update_sync_state(
+                            change_token=new_token,
+                            last_sync_time=datetime.utcnow(),
+                            indexed_path_hash=path_hash,
+                        )
+
+                    # Process retry queue
+                    if not dry_run:
+                        retried = sync.process_retry_queue()
+                        if retried > 0 and verbose:
+                            typer.echo(f"Retried {retried} previously failed files")
+
+                    # Output results
+                    if json_output:
+                        output = stats.to_dict()
+                        output["dry_run"] = dry_run
+                        typer.echo(json.dumps(output, indent=2))
+                    elif cron_mode:
+                        typer.echo(f"index: {stats.format_summary()}")
+                    elif not quiet:
+                        prefix = "[DRY RUN] " if dry_run else ""
+                        typer.echo(f"{prefix}Sync complete: {stats.format_summary()}")
+                        if stats.failed > 0:
+                            typer.echo(f"  {stats.failed} failed (will retry on next sync)", err=True)
+
+                    raise typer.Exit(code=0 if stats.failed == 0 else 1)
+
+                except HttpError as e:
+                    if e.resp.status == 410:
+                        # Token expired - fall back to full
+                        if not quiet:
+                            typer.echo(
+                                "Warning: Change token expired. Performing full re-index.",
+                                err=True,
+                            )
+                        can_incremental = False
+                        reason = "Token expired (410 error)"
+                        # Clear the invalid sync state
+                        metadata_store.clear_sync_state()
+                    else:
+                        raise
+
+            if not can_incremental:
+                # Full crawl
+                if not quiet and not json_output:
+                    if reason:
+                        typer.echo(f"Note: {reason}", err=True)
+                    typer.echo("Running full index...")
+
+                # Set up checkpoint store
+                checkpoint_db = data_dir / "checkpoints.db"
+                crawl_id = None
+                if resume:
+                    # Try to find existing crawl to resume
+                    temp_store = CheckpointStore(checkpoint_db)
+                    crawl_id = temp_store.get_latest_crawl_id()
+                    if crawl_id and verbose:
+                        typer.echo(f"Resuming crawl: {crawl_id}")
+
+                checkpoint_store = CheckpointStore(checkpoint_db, crawl_id)
+
+                # Create indexer
+                indexer = DriveIndexer(
+                    drive_service=drive,
+                    checkpoint_store=checkpoint_store,
+                    metadata_store=metadata_store,
+                    verbose=verbose,
+                )
+
+                # Run crawl
+                if dry_run:
+                    if json_output:
+                        typer.echo(json.dumps({
+                            "status": "dry_run",
+                            "mode": "full",
+                            "message": "Full index would be performed",
+                            "paths": len(root_folders),
+                        }))
+                    else:
+                        typer.echo("[DRY RUN] Would perform full index")
+                    raise typer.Exit(code=0)
+
+                stats = indexer.crawl(root_folders)
+
+                # Get new token after full crawl
+                new_token = drive.get_start_page_token()
+
+                # Save sync state
+                metadata_store.update_sync_state(
+                    change_token=new_token,
+                    last_sync_time=datetime.utcnow(),
+                    last_full_sync_time=datetime.utcnow(),
+                    indexed_path_hash=path_hash,
+                )
+
+                # Output results
                 if json_output:
                     typer.echo(json.dumps({
-                        "status": "dry_run",
+                        "status": "success" if stats.errors == 0 else "partial",
                         "mode": "full",
-                        "message": "Full index would be performed",
-                        "paths": len(root_folders),
+                        "files_found": stats.files_found,
+                        "folders_processed": stats.folders_processed,
+                        "errors": stats.errors,
+                        "duration_seconds": stats.duration_seconds,
                     }))
-                else:
-                    typer.echo("[DRY RUN] Would perform full index")
-                raise typer.Exit(code=0)
+                elif cron_mode:
+                    typer.echo(f"index: {stats.files_found} files, {stats.errors} errors")
+                elif verbose:
+                    typer.echo(
+                        f"Index complete: {stats.files_found} files, "
+                        f"{stats.folders_processed} folders, "
+                        f"{stats.errors} errors "
+                        f"({stats.duration_seconds:.1f}s)"
+                    )
+                elif not quiet:
+                    typer.echo(f"Index complete: {stats.files_found} files indexed")
+                elif stats.errors > 0:
+                    # Quiet mode: only output errors to stderr
+                    typer.echo(
+                        f"Indexing completed with {stats.errors} error(s)",
+                        err=True
+                    )
 
-            stats = indexer.crawl(root_folders)
-
-            # Get new token after full crawl
-            new_token = drive.get_start_page_token()
-
-            # Save sync state
-            metadata_store.update_sync_state(
-                change_token=new_token,
-                last_sync_time=datetime.utcnow(),
-                last_full_sync_time=datetime.utcnow(),
-                indexed_path_hash=path_hash,
-            )
-
-            # Output results
-            if json_output:
-                typer.echo(json.dumps({
-                    "status": "success" if stats.errors == 0 else "partial",
-                    "mode": "full",
-                    "files_found": stats.files_found,
-                    "folders_processed": stats.folders_processed,
-                    "errors": stats.errors,
-                    "duration_seconds": stats.duration_seconds,
-                }))
-            elif cron_mode:
-                typer.echo(f"index: {stats.files_found} files, {stats.errors} errors")
-            elif verbose:
-                typer.echo(
-                    f"Index complete: {stats.files_found} files, "
-                    f"{stats.folders_processed} folders, "
-                    f"{stats.errors} errors "
-                    f"({stats.duration_seconds:.1f}s)"
-                )
-            elif not quiet:
-                typer.echo(f"Index complete: {stats.files_found} files indexed")
-            elif stats.errors > 0:
-                # Quiet mode: only output errors to stderr
-                typer.echo(
-                    f"Indexing completed with {stats.errors} error(s)",
-                    err=True
-                )
-
-            raise typer.Exit(code=0 if stats.errors == 0 else 1)
+                raise typer.Exit(code=0 if stats.errors == 0 else 1)
 
     except FileNotFoundError as e:
         error = GsiftError(
@@ -581,270 +595,211 @@ def process(
             drive = create_drive_service(oauth_credentials=oauth_creds)
         else:
             drive = create_drive_service(service_account_path=profile_config.service_account)
+
+        # Acquire lock to prevent duplicate instances
         data_dir = ensure_data_dir(profile_name)
-        db_path = data_dir / "metadata.db"
-        metadata_store = SQLiteMetadataStore(db_path)
 
-        # Create extractors
-        workspace_extractor = WorkspaceExtractor(
-            drive,
-            service_account_path=profile_config.service_account if not use_oauth else None,
-            oauth_credentials=oauth_creds if use_oauth else None,
-        )
-        binary_extractor = BinaryExtractor(drive)
-        summarizer = create_summarizer(profile_config.llm)
+        from gsift.core.lock import acquire_lock
 
-        # Create media extractor (respects config enabled flag)
-        media_extractor = None
-        if not skip_media and profile_config.media.enabled:
-            media_extractor = MediaExtractor(
-                drive_service=drive,
-                media_config=profile_config.media,
+        with acquire_lock(data_dir, "process") as lock:
+            if not lock.acquired:
+                if cron_mode:
+                    typer.echo("process: skipped (locked)")
+                elif json_output:
+                    typer.echo(json.dumps({"status": "skipped", "reason": "locked"}))
+                else:
+                    typer.echo(lock.message)
+                raise typer.Exit(code=0)
+
+            db_path = data_dir / "metadata.db"
+            metadata_store = SQLiteMetadataStore(db_path)
+
+            # Create extractors
+            workspace_extractor = WorkspaceExtractor(
+                drive,
+                service_account_path=profile_config.service_account if not use_oauth else None,
+                oauth_credentials=oauth_creds if use_oauth else None,
             )
+            binary_extractor = BinaryExtractor(drive)
+            summarizer = create_summarizer(profile_config.llm)
 
-        # Set up embedding service if --embed flag is set
-        embedder = None
-        vector_store = None
-        if embed:
-            from gsift.embedding import EmbeddingService
-            from gsift.storage.vectors import ChromaVectorStore
+            # Create media extractor (respects config enabled flag)
+            media_extractor = None
+            if not skip_media and profile_config.media.enabled:
+                media_extractor = MediaExtractor(
+                    drive_service=drive,
+                    media_config=profile_config.media,
+                )
 
-            embedder = EmbeddingService(profile_config.embedding)
-            vector_store = ChromaVectorStore(data_dir)
-            vector_store.initialize()
-            # Validate dimensions before processing
-            vector_store.validate_dimensions(embedder.dimensions)
+            # Set up embedding service if --embed flag is set
+            embedder = None
+            vector_store = None
+            if embed:
+                from gsift.embedding import EmbeddingService
+                from gsift.storage.vectors import ChromaVectorStore
 
-        # Get files to process
-        file_ids_list = [file_id] if file_id else None
+                embedder = EmbeddingService(profile_config.embedding)
+                vector_store = ChromaVectorStore(data_dir)
+                vector_store.initialize()
+                # Validate dimensions before processing
+                vector_store.validate_dimensions(embedder.dimensions)
 
-        # Get files needing extraction
-        files = metadata_store.get_files_for_processing(
-            retry_failed=retry_failed,
-            file_ids=file_ids_list,
-        )
+            # Get files to process
+            file_ids_list = [file_id] if file_id else None
 
-        # Also get files needing summarization (already extracted)
-        files_for_summary = []
-        if retry_summaries:
-            files_for_summary = metadata_store.get_files_for_summarization(
-                retry_failed=True,  # Include pending and failed
+            # Get files needing extraction
+            files = metadata_store.get_files_for_processing(
+                retry_failed=retry_failed,
                 file_ids=file_ids_list,
             )
-            # Filter out files already in extraction list
-            extracted_ids = {f.file_id for f in files}
-            files_for_summary = [f for f in files_for_summary if f.file_id not in extracted_ids]
 
-        if not files and not files_for_summary:
-            if json_output:
-                typer.echo(json.dumps({"status": "complete", "processed": 0}))
-            elif cron_mode:
-                typer.echo("process: 0 files, 0 errors")
-            elif verbose:
-                typer.echo("No files to process")
-            raise typer.Exit(code=0)
-
-        # Process each file
-        stats = {"processed": 0, "extracted": 0, "summarized": 0, "embedded": 0, "skipped": 0, "failed": 0, "media": 0}
-
-        for file in files:
-            if verbose:
-                logger.info(f"Processing: {file.name} ({file.mime_type})")
-
-            # Select extractor
-            extractor = None
-            is_media = False
-
-            if workspace_extractor.can_extract(file.mime_type):
-                extractor = workspace_extractor
-            elif binary_extractor.can_extract(file.mime_type):
-                extractor = binary_extractor
-            elif media_extractor and media_extractor.can_extract(file.mime_type):
-                extractor = media_extractor
-                is_media = True
-            else:
-                metadata_store.update_processing_status(
-                    file.file_id,
-                    extraction_status="unsupported",
-                    extraction_error=f"Unsupported MIME type: {file.mime_type}",
+            # Also get files needing summarization (already extracted)
+            files_for_summary = []
+            if retry_summaries:
+                files_for_summary = metadata_store.get_files_for_summarization(
+                    retry_failed=True,  # Include pending and failed
+                    file_ids=file_ids_list,
                 )
-                stats["failed"] += 1
-                continue
+                # Filter out files already in extraction list
+                extracted_ids = {f.file_id for f in files}
+                files_for_summary = [f for f in files_for_summary if f.file_id not in extracted_ids]
 
-            # Extract content
-            if is_media:
-                # Media extractor returns description directly (no separate summarization needed)
-                result = extractor.extract(
-                    file.file_id,
-                    file.mime_type,
-                    filename=file.name,
-                    folder_path=file.path or "",
-                )
+            if not files and not files_for_summary:
+                if json_output:
+                    typer.echo(json.dumps({"status": "complete", "processed": 0}))
+                elif cron_mode:
+                    typer.echo("process: 0 files, 0 errors")
+                elif verbose:
+                    typer.echo("No files to process")
+                raise typer.Exit(code=0)
 
-                if not result.success:
-                    metadata_store.update_processing_status(
-                        file.file_id,
-                        extraction_status="failed",
-                        extraction_error=result.error,
-                    )
-                    stats["failed"] += 1
-                    if verbose:
-                        logger.warning(f"Media extraction failed: {result.error}")
-                    continue
+            # Process each file
+            stats = {"processed": 0, "extracted": 0, "summarized": 0, "embedded": 0, "skipped": 0, "failed": 0, "media": 0}
 
-                # Store description as summary (media description IS the summary)
-                metadata_store.update_processing_status(
-                    file.file_id,
-                    extraction_status="completed",
-                    summary_status="completed",
-                    summary=result.content,
-                )
-                stats["extracted"] += 1
-                stats["summarized"] += 1
-                stats["media"] += 1
-
+            for file in files:
                 if verbose:
-                    logger.info(f"Media processed: {file.name}")
+                    logger.info(f"Processing: {file.name} ({file.mime_type})")
 
-                # For embedding, use the description as the summary
-                summary_for_embed = result.content
-            else:
-                # Standard extraction + summarization flow
-                result = extractor.extract(file.file_id, file.mime_type)
+                # Select extractor
+                extractor = None
+                is_media = False
 
-                if not result.success:
+                if workspace_extractor.can_extract(file.mime_type):
+                    extractor = workspace_extractor
+                elif binary_extractor.can_extract(file.mime_type):
+                    extractor = binary_extractor
+                elif media_extractor and media_extractor.can_extract(file.mime_type):
+                    extractor = media_extractor
+                    is_media = True
+                else:
                     metadata_store.update_processing_status(
                         file.file_id,
-                        extraction_status="failed",
-                        extraction_error=result.error,
+                        extraction_status="unsupported",
+                        extraction_error=f"Unsupported MIME type: {file.mime_type}",
                     )
                     stats["failed"] += 1
-                    if verbose:
-                        logger.warning(f"Extraction failed: {result.error}")
                     continue
 
-                stats["extracted"] += 1
+                # Extract content
+                if is_media:
+                    # Media extractor returns description directly (no separate summarization needed)
+                    result = extractor.extract(
+                        file.file_id,
+                        file.mime_type,
+                        filename=file.name,
+                        folder_path=file.path or "",
+                    )
 
-                # Mark extraction complete, summarization pending
-                metadata_store.update_processing_status(
-                    file.file_id,
-                    extraction_status="completed",
-                    summary_status="pending",
-                )
+                    if not result.success:
+                        metadata_store.update_processing_status(
+                            file.file_id,
+                            extraction_status="failed",
+                            extraction_error=result.error,
+                        )
+                        stats["failed"] += 1
+                        if verbose:
+                            logger.warning(f"Media extraction failed: {result.error}")
+                        continue
 
-                # Generate summary (passes full content - no truncation)
-                summary_result = summarizer.summarize(file.file_id, result.content)
-
-                if summary_result.success:
+                    # Store description as summary (media description IS the summary)
                     metadata_store.update_processing_status(
                         file.file_id,
+                        extraction_status="completed",
                         summary_status="completed",
-                        summary=summary_result.summary,
+                        summary=result.content,
                     )
+                    stats["extracted"] += 1
                     stats["summarized"] += 1
+                    stats["media"] += 1
+
+                    if verbose:
+                        logger.info(f"Media processed: {file.name}")
+
+                    # For embedding, use the description as the summary
+                    summary_for_embed = result.content
                 else:
+                    # Standard extraction + summarization flow
+                    result = extractor.extract(file.file_id, file.mime_type)
+
+                    if not result.success:
+                        metadata_store.update_processing_status(
+                            file.file_id,
+                            extraction_status="failed",
+                            extraction_error=result.error,
+                        )
+                        stats["failed"] += 1
+                        if verbose:
+                            logger.warning(f"Extraction failed: {result.error}")
+                        continue
+
+                    stats["extracted"] += 1
+
+                    # Mark extraction complete, summarization pending
                     metadata_store.update_processing_status(
                         file.file_id,
-                        summary_status="failed",
-                        summary_error=summary_result.error,
+                        extraction_status="completed",
+                        summary_status="pending",
                     )
-                    stats["failed"] += 1
-                    if verbose:
-                        logger.warning(f"Summarization failed: {summary_result.error}")
-                    continue
 
-                # For embedding, use the generated summary
-                summary_for_embed = summary_result.summary
+                    # Generate summary (passes full content - no truncation)
+                    summary_result = summarizer.summarize(file.file_id, result.content)
 
-            # Generate embedding if --embed flag is set
-            if embed and embedder and vector_store:
-                # Get existing hash for change detection
-                existing_hash = None
-                if file.processing_status:
-                    existing_hash = file.processing_status.embedding_hash
+                    if summary_result.success:
+                        metadata_store.update_processing_status(
+                            file.file_id,
+                            summary_status="completed",
+                            summary=summary_result.summary,
+                        )
+                        stats["summarized"] += 1
+                    else:
+                        metadata_store.update_processing_status(
+                            file.file_id,
+                            summary_status="failed",
+                            summary_error=summary_result.error,
+                        )
+                        stats["failed"] += 1
+                        if verbose:
+                            logger.warning(f"Summarization failed: {summary_result.error}")
+                        continue
 
-                embed_result = embedder.embed_one(
-                    file_id=file.file_id,
-                    path=file.path or "",
-                    name=file.name,
-                    summary=summary_for_embed,
-                    existing_hash=existing_hash,
-                )
+                    # For embedding, use the generated summary
+                    summary_for_embed = summary_result.summary
 
-                if embed_result.success:
-                    vector_store.add(
-                        file_id=file.file_id,
-                        embedding=embed_result.embedding,
-                        metadata={"path": file.path or "", "name": file.name},
-                    )
-                    metadata_store.update_embedding_status(
-                        file.file_id,
-                        embedding_status="completed",
-                        embedding_hash=embed_result.content_hash,
-                    )
-                    stats["embedded"] += 1
-                elif embed_result.error and "unchanged" in embed_result.error.lower():
-                    stats["skipped"] += 1
-                    if verbose:
-                        logger.info(f"Skipped (unchanged): {file.name}")
-                else:
-                    metadata_store.update_embedding_status(
-                        file.file_id,
-                        embedding_status="failed",
-                        embedding_error=embed_result.error,
-                    )
-                    if verbose:
-                        logger.warning(f"Embedding failed: {embed_result.error}")
-
-            stats["processed"] += 1
-
-        # Process files needing only summarization (extraction already done)
-        for file in files_for_summary:
-            if verbose:
-                logger.info(f"Re-summarizing: {file.name}")
-
-            # Get extracted content from file.summary field or re-extract
-            # For now, we need to re-extract since content isn't stored
-            extractor = None
-            if workspace_extractor.can_extract(file.mime_type):
-                extractor = workspace_extractor
-            elif binary_extractor.can_extract(file.mime_type):
-                extractor = binary_extractor
-
-            if not extractor:
-                stats["failed"] += 1
-                continue
-
-            # Re-extract content (needed for summarization)
-            result = extractor.extract(file.file_id, file.mime_type)
-            if not result.success:
-                metadata_store.update_processing_status(
-                    file.file_id,
-                    summary_status="failed",
-                    summary_error=f"Re-extraction failed: {result.error}",
-                )
-                stats["failed"] += 1
-                continue
-
-            # Generate summary
-            summary_result = summarizer.summarize(file.file_id, result.content)
-
-            if summary_result.success:
-                metadata_store.update_processing_status(
-                    file.file_id,
-                    summary_status="completed",
-                    summary=summary_result.summary,
-                )
-                stats["summarized"] += 1
-
-                # Also embed if requested
+                # Generate embedding if --embed flag is set
                 if embed and embedder and vector_store:
+                    # Get existing hash for change detection
+                    existing_hash = None
+                    if file.processing_status:
+                        existing_hash = file.processing_status.embedding_hash
+
                     embed_result = embedder.embed_one(
                         file_id=file.file_id,
                         path=file.path or "",
                         name=file.name,
-                        summary=summary_result.summary,
+                        summary=summary_for_embed,
+                        existing_hash=existing_hash,
                     )
+
                     if embed_result.success:
                         vector_store.add(
                             file_id=file.file_id,
@@ -857,47 +812,121 @@ def process(
                             embedding_hash=embed_result.content_hash,
                         )
                         stats["embedded"] += 1
-            else:
-                metadata_store.update_processing_status(
-                    file.file_id,
-                    summary_status="failed",
-                    summary_error=summary_result.error,
-                )
-                stats["failed"] += 1
+                    elif embed_result.error and "unchanged" in embed_result.error.lower():
+                        stats["skipped"] += 1
+                        if verbose:
+                            logger.info(f"Skipped (unchanged): {file.name}")
+                    else:
+                        metadata_store.update_embedding_status(
+                            file.file_id,
+                            embedding_status="failed",
+                            embedding_error=embed_result.error,
+                        )
+                        if verbose:
+                            logger.warning(f"Embedding failed: {embed_result.error}")
+
+                stats["processed"] += 1
+
+            # Process files needing only summarization (extraction already done)
+            for file in files_for_summary:
                 if verbose:
-                    logger.warning(f"Summarization failed: {summary_result.error}")
+                    logger.info(f"Re-summarizing: {file.name}")
 
-            stats["processed"] += 1
+                # Get extracted content from file.summary field or re-extract
+                # For now, we need to re-extract since content isn't stored
+                extractor = None
+                if workspace_extractor.can_extract(file.mime_type):
+                    extractor = workspace_extractor
+                elif binary_extractor.can_extract(file.mime_type):
+                    extractor = binary_extractor
 
-        # Output results
-        if json_output:
-            typer.echo(json.dumps({
-                "status": "success" if stats["failed"] == 0 else "partial",
-                "processed": stats["processed"],
-                "extracted": stats["extracted"],
-                "summarized": stats["summarized"],
-                "media": stats["media"],
-                "embedded": stats["embedded"],
-                "skipped": stats["skipped"],
-                "failed": stats["failed"],
-            }, indent=2))
-        elif cron_mode:
-            typer.echo(f"process: {stats['processed']} files, {stats['failed']} errors")
-        elif verbose:
-            media_msg = f", {stats['media']} media" if stats["media"] > 0 else ""
-            embed_msg = f", {stats['embedded']} embedded" if embed else ""
-            typer.echo(
-                f"Process complete: {stats['processed']} files, "
-                f"{stats['extracted']} extracted, "
-                f"{stats['summarized']} summarized{media_msg}{embed_msg}, "
-                f"{stats['failed']} failed"
-            )
-        elif stats["failed"] > 0:
-            typer.echo(
-                f"Processing completed with {stats['failed']} error(s)", err=True
-            )
+                if not extractor:
+                    stats["failed"] += 1
+                    continue
 
-        raise typer.Exit(code=0 if stats["failed"] == 0 else 1)
+                # Re-extract content (needed for summarization)
+                result = extractor.extract(file.file_id, file.mime_type)
+                if not result.success:
+                    metadata_store.update_processing_status(
+                        file.file_id,
+                        summary_status="failed",
+                        summary_error=f"Re-extraction failed: {result.error}",
+                    )
+                    stats["failed"] += 1
+                    continue
+
+                # Generate summary
+                summary_result = summarizer.summarize(file.file_id, result.content)
+
+                if summary_result.success:
+                    metadata_store.update_processing_status(
+                        file.file_id,
+                        summary_status="completed",
+                        summary=summary_result.summary,
+                    )
+                    stats["summarized"] += 1
+
+                    # Also embed if requested
+                    if embed and embedder and vector_store:
+                        embed_result = embedder.embed_one(
+                            file_id=file.file_id,
+                            path=file.path or "",
+                            name=file.name,
+                            summary=summary_result.summary,
+                        )
+                        if embed_result.success:
+                            vector_store.add(
+                                file_id=file.file_id,
+                                embedding=embed_result.embedding,
+                                metadata={"path": file.path or "", "name": file.name},
+                            )
+                            metadata_store.update_embedding_status(
+                                file.file_id,
+                                embedding_status="completed",
+                                embedding_hash=embed_result.content_hash,
+                            )
+                            stats["embedded"] += 1
+                else:
+                    metadata_store.update_processing_status(
+                        file.file_id,
+                        summary_status="failed",
+                        summary_error=summary_result.error,
+                    )
+                    stats["failed"] += 1
+                    if verbose:
+                        logger.warning(f"Summarization failed: {summary_result.error}")
+
+                stats["processed"] += 1
+
+            # Output results
+            if json_output:
+                typer.echo(json.dumps({
+                    "status": "success" if stats["failed"] == 0 else "partial",
+                    "processed": stats["processed"],
+                    "extracted": stats["extracted"],
+                    "summarized": stats["summarized"],
+                    "media": stats["media"],
+                    "embedded": stats["embedded"],
+                    "skipped": stats["skipped"],
+                    "failed": stats["failed"],
+                }, indent=2))
+            elif cron_mode:
+                typer.echo(f"process: {stats['processed']} files, {stats['failed']} errors")
+            elif verbose:
+                media_msg = f", {stats['media']} media" if stats["media"] > 0 else ""
+                embed_msg = f", {stats['embedded']} embedded" if embed else ""
+                typer.echo(
+                    f"Process complete: {stats['processed']} files, "
+                    f"{stats['extracted']} extracted, "
+                    f"{stats['summarized']} summarized{media_msg}{embed_msg}, "
+                    f"{stats['failed']} failed"
+                )
+            elif stats["failed"] > 0:
+                typer.echo(
+                    f"Processing completed with {stats['failed']} error(s)", err=True
+                )
+
+            raise typer.Exit(code=0 if stats["failed"] == 0 else 1)
 
     except FileNotFoundError as e:
         error = GsiftError(code="FILE_NOT_FOUND", message=str(e))
@@ -970,105 +999,119 @@ def embed(
         raise typer.Exit(code=1)
 
     try:
-        # Set up services
+        # Acquire lock to prevent duplicate instances
         data_dir = ensure_data_dir(profile_name)
-        db_path = data_dir / "metadata.db"
-        metadata_store = SQLiteMetadataStore(db_path)
 
-        embedder = EmbeddingService(profile_config.embedding)
-        vector_store = ChromaVectorStore(data_dir)
-        vector_store.initialize()
+        from gsift.core.lock import acquire_lock
 
-        # Validate dimensions before processing
-        vector_store.validate_dimensions(embedder.dimensions)
+        with acquire_lock(data_dir, "embed") as lock:
+            if not lock.acquired:
+                if cron_mode:
+                    typer.echo("embed: skipped (locked)")
+                elif json_output:
+                    typer.echo(json.dumps({"status": "skipped", "reason": "locked"}))
+                else:
+                    typer.echo(lock.message)
+                raise typer.Exit(code=0)
 
-        # Get files to embed
-        file_ids = [file_id] if file_id else None
-        files = metadata_store.get_files_for_embedding(
-            retry_failed=retry_failed,
-            force_all=force,
-            file_ids=file_ids,
-        )
+            # Set up services
+            db_path = data_dir / "metadata.db"
+            metadata_store = SQLiteMetadataStore(db_path)
 
-        if not files:
-            if json_output:
-                typer.echo(json.dumps({"status": "complete", "embedded": 0}))
-            elif cron_mode:
-                typer.echo("embed: 0 embedded, 0 errors")
-            elif verbose:
-                typer.echo("No files to embed")
-            raise typer.Exit(code=0)
+            embedder = EmbeddingService(profile_config.embedding)
+            vector_store = ChromaVectorStore(data_dir)
+            vector_store.initialize()
 
-        # Embed each file
-        stats = {"embedded": 0, "skipped": 0, "failed": 0}
+            # Validate dimensions before processing
+            vector_store.validate_dimensions(embedder.dimensions)
 
-        for file in files:
-            if verbose:
-                logger.info(f"Embedding: {file.name}")
-
-            # Get existing hash from processing status (for change detection)
-            existing_hash = None
-            if not force and file.processing_status:
-                existing_hash = file.processing_status.embedding_hash
-
-            embed_result = embedder.embed_one(
-                file_id=file.file_id,
-                path=file.path or "",
-                name=file.name,
-                summary=file.summary,
-                existing_hash=existing_hash,
+            # Get files to embed
+            file_ids = [file_id] if file_id else None
+            files = metadata_store.get_files_for_embedding(
+                retry_failed=retry_failed,
+                force_all=force,
+                file_ids=file_ids,
             )
 
-            if embed_result.success:
-                vector_store.add(
+            if not files:
+                if json_output:
+                    typer.echo(json.dumps({"status": "complete", "embedded": 0}))
+                elif cron_mode:
+                    typer.echo("embed: 0 embedded, 0 errors")
+                elif verbose:
+                    typer.echo("No files to embed")
+                raise typer.Exit(code=0)
+
+            # Embed each file
+            stats = {"embedded": 0, "skipped": 0, "failed": 0}
+
+            for file in files:
+                if verbose:
+                    logger.info(f"Embedding: {file.name}")
+
+                # Get existing hash from processing status (for change detection)
+                existing_hash = None
+                if not force and file.processing_status:
+                    existing_hash = file.processing_status.embedding_hash
+
+                embed_result = embedder.embed_one(
                     file_id=file.file_id,
-                    embedding=embed_result.embedding,
-                    metadata={"path": file.path or "", "name": file.name},
+                    path=file.path or "",
+                    name=file.name,
+                    summary=file.summary,
+                    existing_hash=existing_hash,
                 )
-                metadata_store.update_embedding_status(
-                    file.file_id,
-                    embedding_status="completed",
-                    embedding_hash=embed_result.content_hash,
-                )
-                stats["embedded"] += 1
-                if verbose:
-                    logger.info(f"Embedded: {file.name}")
-            elif embed_result.error and "unchanged" in embed_result.error.lower():
-                stats["skipped"] += 1
-                if verbose:
-                    logger.info(f"Skipped (unchanged): {file.name}")
-            else:
-                metadata_store.update_embedding_status(
-                    file.file_id,
-                    embedding_status="failed",
-                    embedding_error=embed_result.error,
-                )
-                stats["failed"] += 1
-                if verbose:
-                    logger.warning(f"Embedding failed: {embed_result.error}")
 
-        # Output results
-        if json_output:
-            typer.echo(json.dumps({
-                "status": "success" if stats["failed"] == 0 else "partial",
-                "embedded": stats["embedded"],
-                "skipped": stats["skipped"],
-                "failed": stats["failed"],
-            }, indent=2))
-        elif cron_mode:
-            typer.echo(f"embed: {stats['embedded']} embedded, {stats['failed']} errors")
-        elif verbose:
-            typer.echo(
-                f"Embed complete: {stats['embedded']} embedded, "
-                f"{stats['skipped']} skipped, "
-                f"{stats['failed']} failed"
-            )
-        elif stats["failed"] > 0:
-            typer.echo(
-                f"Embedding completed with {stats['failed']} error(s)", err=True
-            )
+                if embed_result.success:
+                    vector_store.add(
+                        file_id=file.file_id,
+                        embedding=embed_result.embedding,
+                        metadata={"path": file.path or "", "name": file.name},
+                    )
+                    metadata_store.update_embedding_status(
+                        file.file_id,
+                        embedding_status="completed",
+                        embedding_hash=embed_result.content_hash,
+                    )
+                    stats["embedded"] += 1
+                    if verbose:
+                        logger.info(f"Embedded: {file.name}")
+                elif embed_result.error and "unchanged" in embed_result.error.lower():
+                    stats["skipped"] += 1
+                    if verbose:
+                        logger.info(f"Skipped (unchanged): {file.name}")
+                else:
+                    metadata_store.update_embedding_status(
+                        file.file_id,
+                        embedding_status="failed",
+                        embedding_error=embed_result.error,
+                    )
+                    stats["failed"] += 1
+                    if verbose:
+                        logger.warning(f"Embedding failed: {embed_result.error}")
 
-        raise typer.Exit(code=0 if stats["failed"] == 0 else 1)
+            # Output results
+            if json_output:
+                typer.echo(json.dumps({
+                    "status": "success" if stats["failed"] == 0 else "partial",
+                    "embedded": stats["embedded"],
+                    "skipped": stats["skipped"],
+                    "failed": stats["failed"],
+                }, indent=2))
+            elif cron_mode:
+                typer.echo(f"embed: {stats['embedded']} embedded, {stats['failed']} errors")
+            elif verbose:
+                typer.echo(
+                    f"Embed complete: {stats['embedded']} embedded, "
+                    f"{stats['skipped']} skipped, "
+                    f"{stats['failed']} failed"
+                )
+            elif stats["failed"] > 0:
+                typer.echo(
+                    f"Embedding completed with {stats['failed']} error(s)", err=True
+                )
+
+            raise typer.Exit(code=0 if stats["failed"] == 0 else 1)
 
     except typer.Exit:
         raise  # Re-raise Exit exceptions (including success)

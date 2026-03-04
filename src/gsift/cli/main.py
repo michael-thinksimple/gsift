@@ -83,6 +83,9 @@ def main(
     cron: bool = typer.Option(
         False, "--cron", help="Cron mode: one-line summaries, no progress bars"
     ),
+    remote: Optional[str] = typer.Option(
+        None, "--remote", help="Remote server URL (e.g., http://100.x.x.x:8080)"
+    ),
     show_version: bool = typer.Option(
         False, "--version", "-V", help="Show version and exit"
     ),
@@ -110,6 +113,7 @@ def main(
         "json_output": json_output,
         "verbose": verbose,
         "cron": cron,
+        "remote": remote,
         "config": config,
     }
 
@@ -2094,6 +2098,104 @@ def list(
         raise typer.Exit(code=1)
 
 
+def _search_remote(
+    remote_url: str,
+    query: str,
+    limit: int,
+    offset: int,
+    folder: Optional[str],
+    include_summary: bool,
+    type_filter: Optional[str],
+    json_output: bool,
+    verbose: bool,
+) -> None:
+    """Execute search against a remote gsift server."""
+    import urllib.parse
+
+    try:
+        import httpx
+    except ImportError:
+        error = GsiftError(
+            code="MISSING_DEPENDENCY",
+            message="httpx not installed for remote search",
+            details={"hint": "Install with: pip install httpx"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Build query parameters
+    params = {
+        "q": query,
+        "limit": limit,
+        "offset": offset,
+        "include_summary": include_summary,
+    }
+    if folder:
+        params["folder"] = folder
+    if type_filter:
+        params["type"] = type_filter
+
+    # Make request
+    url = f"{remote_url.rstrip('/')}/search"
+
+    try:
+        if verbose:
+            typer.echo(f"Querying remote server: {url}", err=True)
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url, params=params)
+            response.raise_for_status()
+            data = response.json()
+
+        results = data.get("results", [])
+
+        if json_output:
+            typer.echo(json.dumps(data, indent=2))
+        else:
+            if not results:
+                typer.echo("No results found.")
+            else:
+                typer.echo(f"Found {len(results)} result(s):\n")
+                for i, r in enumerate(results, 1):
+                    typer.echo(f"{i}. {r['name']}")
+                    typer.echo(f"   Path: {r['path']}")
+                    typer.echo(f"   Score: {r['score']:.2f}")
+                    if r.get("web_view_link"):
+                        typer.echo(f"   Link: {r['web_view_link']}")
+                    if r.get("summary"):
+                        summary = r["summary"][:200] + "..." if len(r["summary"]) > 200 else r["summary"]
+                        typer.echo(f"   Summary: {summary}")
+                    typer.echo()
+
+        raise typer.Exit(code=0)
+
+    except httpx.ConnectError:
+        error = GsiftError(
+            code="CONNECTION_ERROR",
+            message=f"Could not connect to remote server at {remote_url}",
+            details={"hint": "Check that the server is running and accessible"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except httpx.HTTPStatusError as e:
+        error = GsiftError(
+            code="REMOTE_ERROR",
+            message=f"Remote server error: {e.response.status_code}",
+            details={"response": e.response.text[:500]},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(
+            code="REMOTE_ERROR",
+            message=f"Remote search failed: {e}",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 @app.command(context_settings={"allow_interspersed_args": True, "ignore_unknown_options": True})
 def search(
     ctx: typer.Context,
@@ -2127,18 +2229,35 @@ def search(
     """
     import logging
 
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    verbose = cli_ctx.get("verbose", False)
+    json_output = cli_ctx.get("json_output", False) or "--json" in sys.argv
+    remote_url = cli_ctx.get("remote")
+
+    # Handle remote search
+    if remote_url:
+        _search_remote(
+            remote_url=remote_url,
+            query=query,
+            limit=limit,
+            offset=offset,
+            folder=folder,
+            include_summary=include_summary,
+            type_filter=type_filter,
+            json_output=json_output,
+            verbose=verbose,
+        )
+        return
+
+    # Local search - imports only needed for local mode
     from gsift.auth import OAuthManager
     from gsift.core.config import ensure_data_dir
     from gsift.embedding import EmbeddingService
     from gsift.search import Searcher
     from gsift.storage.metadata import SQLiteMetadataStore
     from gsift.storage.vectors import ChromaVectorStore
-
-    cli_ctx = get_ctx(ctx)
-    config = cli_ctx.get("config")
-    profile_name = cli_ctx.get("profile", "default")
-    verbose = cli_ctx.get("verbose", False)
-    json_output = cli_ctx.get("json_output", False) or "--json" in sys.argv
 
     if verbose:
         logging.basicConfig(
@@ -2514,6 +2633,225 @@ def logout(ctx: typer.Context) -> None:
         typer.echo("Logged out successfully (search and index credentials removed).")
 
     raise typer.Exit(code=0)
+
+
+def _get_systemd_service(profile_name: str, port: int, gsift_path: str) -> str:
+    """Generate systemd service file content."""
+    return f"""[Unit]
+Description=gsift search server (profile: {profile_name})
+After=network.target tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+Type=simple
+ExecStart={gsift_path} --profile {profile_name} serve --port {port}
+Restart=on-failure
+RestartSec=5
+Environment=HOME={Path.home()}
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def _get_service_name(profile_name: str) -> str:
+    """Get systemd service name for a profile."""
+    return f"gsift-server-{profile_name}.service"
+
+
+@app.command()
+def serve(
+    ctx: typer.Context,
+    port: int = typer.Option(8080, "--port", "-p", help="Port to listen on"),
+    install: bool = typer.Option(False, "--install", help="Install as systemd user service"),
+    uninstall: bool = typer.Option(False, "--uninstall", help="Remove systemd user service"),
+    status: bool = typer.Option(False, "--status", help="Show service status"),
+) -> None:
+    """Start HTTP server for remote search access.
+
+    SECURITY: Binds ONLY to Tailscale interface (100.x.x.x).
+    Refuses to start if Tailscale is not available.
+
+    Examples:
+        gsift serve                    # Start on port 8080
+        gsift serve --port 9000        # Start on port 9000
+        gsift serve --install          # Install as systemd service
+        gsift serve --uninstall        # Remove systemd service
+        gsift serve --status           # Check service status
+        gsift --profile work serve     # Use 'work' profile
+    """
+    import shutil
+    import subprocess
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+
+    service_name = _get_service_name(profile_name)
+    service_dir = Path.home() / ".config" / "systemd" / "user"
+    service_path = service_dir / service_name
+
+    # Handle --status
+    if status:
+        result = subprocess.run(
+            ["systemctl", "--user", "status", service_name],
+            capture_output=True,
+            text=True,
+        )
+        typer.echo(result.stdout)
+        if result.stderr:
+            typer.echo(result.stderr, err=True)
+        raise typer.Exit(code=result.returncode)
+
+    # Handle --uninstall
+    if uninstall:
+        if not service_path.exists():
+            typer.echo(f"Service not installed: {service_path}")
+            raise typer.Exit(code=0)
+
+        subprocess.run(["systemctl", "--user", "stop", service_name], capture_output=True)
+        subprocess.run(["systemctl", "--user", "disable", service_name], capture_output=True)
+        service_path.unlink()
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+
+        if json_output:
+            typer.echo(json.dumps({"status": "uninstalled", "service": service_name}))
+        else:
+            typer.echo(f"Service removed: {service_name}")
+        raise typer.Exit(code=0)
+
+    # Handle --install
+    if install:
+        # Find gsift executable
+        gsift_path = shutil.which("gsift")
+        if not gsift_path:
+            error = GsiftError(
+                code="INSTALL_ERROR",
+                message="Could not find gsift executable in PATH",
+            )
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+        # Validate profile exists
+        profile_config = config.profiles.get(profile_name)
+        if not profile_config:
+            error = GsiftError(
+                code="CONFIG_ERROR",
+                message=f"Profile '{profile_name}' not found",
+            )
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+        # Create service directory
+        service_dir.mkdir(parents=True, exist_ok=True)
+
+        # Write service file
+        service_content = _get_systemd_service(profile_name, port, gsift_path)
+        service_path.write_text(service_content)
+
+        # Reload and enable
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+        subprocess.run(["systemctl", "--user", "enable", service_name], check=True)
+        subprocess.run(["systemctl", "--user", "start", service_name], check=True)
+
+        if json_output:
+            typer.echo(json.dumps({
+                "status": "installed",
+                "service": service_name,
+                "port": port,
+                "profile": profile_name,
+            }))
+        else:
+            typer.echo(f"Service installed and started: {service_name}")
+            typer.echo()
+            typer.echo("Commands:")
+            typer.echo(f"  gsift serve --status              # Check status")
+            typer.echo(f"  journalctl --user -u {service_name} -f  # View logs")
+            typer.echo(f"  systemctl --user restart {service_name}  # Restart")
+            typer.echo(f"  gsift serve --uninstall           # Remove service")
+
+        raise typer.Exit(code=0)
+
+    # Normal serve mode - validate and run
+    from gsift.auth import OAuthManager
+    from gsift.server import create_app, get_tailscale_ip
+
+    # Get profile config
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # SECURITY: Only bind to Tailscale interface
+    tailscale_ip = get_tailscale_ip()
+    if not tailscale_ip:
+        error = GsiftError(
+            code="NETWORK_ERROR",
+            message="Tailscale interface not found",
+            details={"hint": "Server only binds to Tailscale for security. Ensure Tailscale is connected."},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Get authenticated user email (for permission filtering)
+    client_secrets_path = None
+    if profile_config.oauth_client_secret:
+        client_secrets_path = Path(profile_config.oauth_client_secret)
+
+    oauth = OAuthManager(profile_name, client_secrets_path)
+    if not oauth.is_authenticated:
+        error = GsiftError(
+            code="AUTH_REQUIRED",
+            message="Authentication required to run server",
+            details={"hint": "Run 'gsift auth login' first"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    user_email = oauth.get_user_email()
+    if not user_email:
+        error = GsiftError(
+            code="AUTH_ERROR",
+            message="Could not determine user email from credentials",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Create and run the app
+    try:
+        import uvicorn
+
+        server_app = create_app(profile_name=profile_name, user_email=user_email)
+
+        typer.echo(f"Starting gsift server...")
+        typer.echo(f"  Profile: {profile_name}")
+        typer.echo(f"  User: {user_email}")
+        typer.echo(f"  Binding to: http://{tailscale_ip}:{port}")
+        typer.echo()
+        typer.echo("Remote clients can connect with:")
+        typer.echo(f"  gsift --remote http://{tailscale_ip}:{port} search \"your query\"")
+        typer.echo()
+
+        uvicorn.run(server_app, host=tailscale_ip, port=port, log_level="info")
+
+    except ImportError:
+        error = GsiftError(
+            code="MISSING_DEPENDENCY",
+            message="Server dependencies not installed",
+            details={"hint": "Install with: pip install gsift[server]"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(code="SERVER_ERROR", message=f"Server failed: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
 
 
 def cli() -> None:

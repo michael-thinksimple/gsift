@@ -53,6 +53,14 @@ dev = [
 ]
 ocr = ["docling[easyocr]"]
 raw = ["rawpy>=0.26.0"]
+server = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.34.0",
+    "psutil>=6.0.0",
+]
+client = [
+    "httpx>=0.28.0",
+]
 
 [project.scripts]
 gsift = "gsift.cli.main:cli"

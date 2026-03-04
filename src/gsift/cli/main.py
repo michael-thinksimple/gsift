@@ -1198,12 +1198,43 @@ def status(ctx: typer.Context) -> None:
             typer.echo(json.dumps(output, indent=2))
         else:
             typer.echo(f"Index Status (profile: {profile_name})\n")
+
+            # Main counts
             typer.echo(f"  Files indexed:    {stats['files_indexed']}")
-            typer.echo(f"  Files extracted:  {stats['files_extracted']}")
-            typer.echo(f"  Files summarized: {stats['files_summarized']}")
-            typer.echo(f"  Files embedded:   {stats['files_embedded']}")
-            typer.echo(f"  Files failed:     {stats['files_failed']}")
+            typer.echo(f"  Unsupported:      {stats['files_unsupported']}  (folders, shortcuts, etc.)")
+            typer.echo(f"  Pending:          {stats['files_pending']}")
+            typer.echo(f"  Extracted:        {stats['files_extracted']}")
+            typer.echo(f"  Summarized:       {stats['files_summarized']}")
+            typer.echo(f"  Embedded:         {stats['files_embedded']}")
             typer.echo(f"  Vectors stored:   {vector_count}")
+
+            # Show failures if any
+            if stats['files_failed'] > 0:
+                typer.echo()
+                typer.echo("Failures:")
+                if stats['extraction_failed'] > 0:
+                    typer.echo(f"  Extraction failed: {stats['extraction_failed']}")
+                if stats['summary_failed'] > 0:
+                    typer.echo(f"  Summary failed:    {stats['summary_failed']}")
+                if stats['embedding_failed'] > 0:
+                    typer.echo(f"  Embedding failed:  {stats['embedding_failed']}")
+
+            # Suggest commands if work to do
+            needs_action = []
+            if stats['files_pending'] > 0:
+                needs_action.append(f"gsift process  # process {stats['files_pending']} pending files")
+            if stats['files_summarized'] > stats['files_embedded']:
+                unembedded = stats['files_summarized'] - stats['files_embedded']
+                needs_action.append(f"gsift embed    # embed {unembedded} summarized files")
+            if stats['files_failed'] > 0:
+                needs_action.append(f"gsift process --retry-failed  # retry {stats['files_failed']} failed")
+
+            if needs_action:
+                typer.echo()
+                typer.echo("Next steps:")
+                for cmd in needs_action:
+                    typer.echo(f"  {cmd}")
+
             typer.echo()
             if stats['last_crawl_time']:
                 typer.echo(f"  Last crawl:   {stats['last_crawl_time']}")

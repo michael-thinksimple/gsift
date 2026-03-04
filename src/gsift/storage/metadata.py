@@ -464,10 +464,25 @@ class SQLiteMetadataStore:
             - files_summarized: Files with summary completed
             - files_embedded: Files with embedding completed
             - files_failed: Files with any failed status
+            - files_unsupported: Files that cannot be processed (folders, shortcuts, etc.)
+            - files_pending: Files that can be processed but haven't been
+            - extraction_failed: Files with failed extraction
+            - summary_failed: Files with failed summarization
+            - embedding_failed: Files with failed embedding
             - last_crawl_time: ISO timestamp of most recent indexed_at
             - last_process_time: ISO timestamp of most recent processing attempt
         """
-        from sqlalchemy import func, case
+        from sqlalchemy import func, case, or_
+        from gsift.extraction import SUPPORTED_MIME_TYPES
+
+        # MIME types that are never processable
+        SKIP_MIME_TYPES = {
+            "application/vnd.google-apps.folder",
+            "application/vnd.google-apps.shortcut",
+            "application/vnd.google-apps.form",
+            "application/vnd.google-apps.map",
+            "application/vnd.google-apps.vid",  # Google Meet recordings (not downloadable)
+        }
 
         with Session(self.engine) as session:
             # Total file count
@@ -478,15 +493,28 @@ class SQLiteMetadataStore:
                 func.count(case((ProcessingStatus.extraction_status == "completed", 1))),
                 func.count(case((ProcessingStatus.summary_status == "completed", 1))),
                 func.count(case((ProcessingStatus.embedding_status == "completed", 1))),
-                # Count files with ANY failed status
-                func.count(case(
-                    (ProcessingStatus.extraction_status == "failed", 1),
-                )) + func.count(case(
-                    (ProcessingStatus.summary_status == "failed", 1),
-                )) + func.count(case(
-                    (ProcessingStatus.embedding_status == "failed", 1),
-                )),
+                # Individual failure counts
+                func.count(case((ProcessingStatus.extraction_status == "failed", 1))),
+                func.count(case((ProcessingStatus.summary_status == "failed", 1))),
+                func.count(case((ProcessingStatus.embedding_status == "failed", 1))),
+                # Unsupported (marked as such)
+                func.count(case((ProcessingStatus.extraction_status == "unsupported", 1))),
             ).select_from(File).outerjoin(ProcessingStatus).first()
+
+            # Count unsupported MIME types (folders, shortcuts, etc.)
+            unsupported_count = session.query(func.count(File.file_id)).filter(
+                File.mime_type.in_(SKIP_MIME_TYPES)
+            ).scalar() or 0
+
+            # Count files pending processing (supported MIME type, no extraction status)
+            pending_count = session.query(func.count(File.file_id)).filter(
+                File.mime_type.in_(SUPPORTED_MIME_TYPES)
+            ).outerjoin(ProcessingStatus).filter(
+                or_(
+                    ProcessingStatus.extraction_status.is_(None),
+                    ProcessingStatus.extraction_status == "pending"
+                )
+            ).scalar() or 0
 
             # Get timestamps
             last_indexed = session.query(func.max(File.indexed_at)).scalar()
@@ -494,12 +522,22 @@ class SQLiteMetadataStore:
                 func.max(ProcessingStatus.last_attempt)
             ).scalar()
 
+            extraction_failed = status_query[3] or 0 if status_query else 0
+            summary_failed = status_query[4] or 0 if status_query else 0
+            embedding_failed = status_query[5] or 0 if status_query else 0
+            marked_unsupported = status_query[6] or 0 if status_query else 0
+
             return {
                 "files_indexed": file_count,
                 "files_extracted": status_query[0] or 0 if status_query else 0,
                 "files_summarized": status_query[1] or 0 if status_query else 0,
                 "files_embedded": status_query[2] or 0 if status_query else 0,
-                "files_failed": status_query[3] or 0 if status_query else 0,
+                "files_failed": extraction_failed + summary_failed + embedding_failed,
+                "files_unsupported": unsupported_count + marked_unsupported,
+                "files_pending": pending_count,
+                "extraction_failed": extraction_failed,
+                "summary_failed": summary_failed,
+                "embedding_failed": embedding_failed,
                 "last_crawl_time": last_indexed.isoformat() if last_indexed else None,
                 "last_process_time": last_processed.isoformat() if last_processed else None,
             }

@@ -66,9 +66,9 @@ client = [
 gsift = "gsift.cli.main:cli"
 
 [project.urls]
-Homepage = "https://github.com/yourname/gsift"
-Documentation = "https://github.com/yourname/gsift#readme"
-Repository = "https://github.com/yourname/gsift"
+Homepage = "https://github.com/mjfork/gsift"
+Documentation = "https://github.com/mjfork/gsift#readme"
+Repository = "https://github.com/mjfork/gsift"
 
 [tool.setuptools.packages.find]
 where = ["src"]

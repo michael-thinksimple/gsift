@@ -2,7 +2,7 @@
 
 Provides extractors for different file types:
 - WorkspaceExtractor: Google Docs, Sheets, Slides
-- BinaryExtractor: PDF, DOCX
+- BinaryExtractor: PDF, DOCX, XLSX, PPTX, CSV, HTML, Markdown, plain text
 - Summarizer: LLM-based summarization via LiteLLM
 
 Alt-text handling:
@@ -22,6 +22,12 @@ from gsift.extraction.binary import (
     BinaryExtractor,
     PDF_MIME,
     DOCX_MIME,
+    XLSX_MIME,
+    PPTX_MIME,
+    CSV_MIME,
+    HTML_MIME,
+    MARKDOWN_MIME,
+    PLAIN_TEXT_MIME,
 )
 from gsift.extraction.summarizer import Summarizer
 from gsift.extraction.media import (
@@ -37,6 +43,12 @@ SUPPORTED_MIME_TYPES = frozenset([
     GOOGLE_SHEETS_MIME,
     PDF_MIME,
     DOCX_MIME,
+    XLSX_MIME,
+    PPTX_MIME,
+    CSV_MIME,
+    HTML_MIME,
+    MARKDOWN_MIME,
+    PLAIN_TEXT_MIME,
     *IMAGE_MIME_TYPES,
     *VIDEO_MIME_TYPES,
 ])
@@ -55,6 +67,12 @@ __all__ = [
     "GOOGLE_SHEETS_MIME",
     "PDF_MIME",
     "DOCX_MIME",
+    "XLSX_MIME",
+    "PPTX_MIME",
+    "CSV_MIME",
+    "HTML_MIME",
+    "MARKDOWN_MIME",
+    "PLAIN_TEXT_MIME",
     "IMAGE_MIME_TYPES",
     "VIDEO_MIME_TYPES",
 ]

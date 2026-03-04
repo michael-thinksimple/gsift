@@ -1,5 +1,6 @@
-"""Binary file extraction via Docling (PDF, DOCX).
+"""Binary file extraction via Docling.
 
+Supports PDF, DOCX, XLSX, CSV, PPTX, HTML, Markdown, and plain text files.
 Docling's markdown export preserves document structure and includes alt-text
 from embedded images when available in the source document.
 
@@ -31,16 +32,30 @@ VISION_TIMEOUT = 180  # seconds - timeout for Claude CLI call
 # MIME types this extractor handles
 PDF_MIME = "application/pdf"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+CSV_MIME = "text/csv"
+HTML_MIME = "text/html"
+MARKDOWN_MIME = "text/markdown"
+PLAIN_TEXT_MIME = "text/plain"
 
 # Map MIME types to Docling input formats
 MIME_TO_FORMAT = {
     PDF_MIME: InputFormat.PDF,
     DOCX_MIME: InputFormat.DOCX,
+    XLSX_MIME: InputFormat.XLSX,
+    PPTX_MIME: InputFormat.PPTX,
+    CSV_MIME: InputFormat.CSV,
+    HTML_MIME: InputFormat.HTML,
+    MARKDOWN_MIME: InputFormat.MD,
+    PLAIN_TEXT_MIME: InputFormat.MD,  # Treat plain text as markdown
 }
 
 
 class BinaryExtractor:
-    """Extract content from PDF and DOCX files via Docling.
+    """Extract content from binary files via Docling.
+
+    Supported formats: PDF, DOCX, XLSX, PPTX, CSV, HTML, Markdown, plain text.
 
     Alt-text handling:
     - Docling's markdown export includes alt-text from embedded images when
@@ -69,7 +84,7 @@ class BinaryExtractor:
         )
 
         return DocumentConverter(
-            allowed_formats=[InputFormat.PDF, InputFormat.DOCX],
+            allowed_formats=list(MIME_TO_FORMAT.values()),
             format_options={
                 InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
             },
@@ -80,7 +95,7 @@ class BinaryExtractor:
         return mime_type in MIME_TO_FORMAT
 
     def extract(self, file_id: str, mime_type: str) -> ExtractionResult:
-        """Extract content from a PDF or DOCX file.
+        """Extract content from a supported binary file.
 
         Uses Docling's markdown export which preserves:
         - Document structure (headings, lists, tables)

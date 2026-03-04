@@ -40,6 +40,7 @@ MARKDOWN_MIME = "text/markdown"
 PLAIN_TEXT_MIME = "text/plain"
 
 # Map MIME types to Docling input formats
+# Note: Plain text not supported by Docling - handle separately
 MIME_TO_FORMAT = {
     PDF_MIME: InputFormat.PDF,
     DOCX_MIME: InputFormat.DOCX,
@@ -48,7 +49,6 @@ MIME_TO_FORMAT = {
     CSV_MIME: InputFormat.CSV,
     HTML_MIME: InputFormat.HTML,
     MARKDOWN_MIME: InputFormat.MD,
-    PLAIN_TEXT_MIME: InputFormat.MD,  # Treat plain text as markdown
 }
 
 # Map MIME types to file extensions for temp files
@@ -104,7 +104,7 @@ class BinaryExtractor:
 
     def can_extract(self, mime_type: str) -> bool:
         """Check if this extractor handles the MIME type."""
-        return mime_type in MIME_TO_FORMAT
+        return mime_type in MIME_TO_FORMAT or mime_type == PLAIN_TEXT_MIME
 
     def extract(self, file_id: str, mime_type: str) -> ExtractionResult:
         """Extract content from a supported binary file.
@@ -117,6 +117,19 @@ class BinaryExtractor:
         try:
             # Download file to temp location
             content_bytes = self._download_file(file_id)
+
+            # Handle plain text directly (not supported by Docling)
+            if mime_type == PLAIN_TEXT_MIME:
+                try:
+                    content = content_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    content = content_bytes.decode("latin-1")
+                return ExtractionResult(
+                    file_id=file_id,
+                    content=content,
+                    success=True,
+                    mime_type=mime_type,
+                )
 
             # Check for password-protected PDF
             if mime_type == PDF_MIME and self._is_password_protected(content_bytes):

@@ -6,6 +6,7 @@ This module provides XDG-compliant configuration handling:
 - YAML configuration with Pydantic validation
 """
 
+import os
 import re
 from pathlib import Path
 from typing import Optional
@@ -294,16 +295,25 @@ def load_config(config_path: Optional[Path] = None) -> GsiftConfig:
         config_path = get_config_file()
 
     if not config_path.exists():
-        return GsiftConfig()
+        config = GsiftConfig()
+    else:
+        with open(config_path) as f:
+            raw = yaml.safe_load(f)
 
-    with open(config_path) as f:
-        raw = yaml.safe_load(f)
+        # Handle empty YAML files
+        if raw is None:
+            config = GsiftConfig()
+        else:
+            config = GsiftConfig.model_validate(raw)
 
-    # Handle empty YAML files
-    if raw is None:
-        return GsiftConfig()
+    # Apply GSIFT_EMBEDDING_MODEL env var override (takes precedence over config file).
+    # This allows switching models without editing config, e.g. in CI or migrations.
+    embedding_model_env = os.environ.get("GSIFT_EMBEDDING_MODEL")
+    if embedding_model_env:
+        for profile in config.profiles.values():
+            profile.embedding.model = embedding_model_env
 
-    return GsiftConfig.model_validate(raw)
+    return config
 
 
 def ensure_data_dir(profile: str = "default") -> Path:

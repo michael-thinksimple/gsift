@@ -2,7 +2,7 @@
 
 import pytest
 
-from gsift.storage.vectors import ChromaVectorStore
+from gsift.storage.vectors import ChromaVectorStore, ModelMismatchError
 
 
 # Embedding dimension used throughout tests
@@ -114,3 +114,96 @@ class TestInitializationGuard:
         store = ChromaVectorStore(tmp_path / "uninit_chroma2", collection_name="test")
         with pytest.raises(RuntimeError, match="initialize"):
             store.query(make_embedding(), n_results=1)
+
+
+class TestModelTagging:
+    """Unit tests for M2.4 embedding model slug tagging and mismatch detection."""
+
+    def test_model_slug_stored_in_collection_metadata(self, tmp_path):
+        """model_slug provided at construction must be stored in ChromaDB metadata."""
+        store = ChromaVectorStore(
+            tmp_path / "chroma", collection_name="test_col", model_slug="model-v1"
+        )
+        store.initialize()
+        assert store.get_stored_model_slug() == "model-v1"
+        store.close()
+
+    def test_model_slug_included_in_per_document_metadata(self, tmp_path):
+        """Each add() must include embedding_model in per-document metadata."""
+        store = ChromaVectorStore(
+            tmp_path / "chroma", collection_name="test_col", model_slug="model-v1"
+        )
+        store.initialize()
+        emb = make_embedding()
+        store.add("file1", emb, {"name": "test.pdf"})
+        results = store.query(emb, n_results=1)
+        assert results[0]["metadata"].get("embedding_model") == "model-v1"
+        store.close()
+
+    def test_no_model_slug_leaves_metadata_empty(self, tmp_path):
+        """When model_slug is omitted, no embedding_model key is stored."""
+        store = ChromaVectorStore(tmp_path / "chroma", collection_name="test_col")
+        store.initialize()
+        assert store.get_stored_model_slug() is None
+        store.close()
+
+    def test_no_model_slug_does_not_pollute_document_metadata(self, tmp_path):
+        """When model_slug is omitted, per-document metadata is unchanged."""
+        store = ChromaVectorStore(tmp_path / "chroma", collection_name="test_col")
+        store.initialize()
+        emb = make_embedding()
+        store.add("file1", emb, {"name": "test.pdf"})
+        results = store.query(emb, n_results=1)
+        assert "embedding_model" not in results[0]["metadata"]
+        store.close()
+
+    def test_model_mismatch_raises_model_mismatch_error(self, tmp_path):
+        """Opening an existing collection with a different model slug must raise."""
+        data_dir = tmp_path / "chroma"
+        # Create with model-v1
+        store1 = ChromaVectorStore(data_dir, collection_name="col", model_slug="model-v1")
+        store1.initialize()
+        store1.close()
+
+        # Reopen with model-v2 — must raise ModelMismatchError
+        store2 = ChromaVectorStore(data_dir, collection_name="col", model_slug="model-v2")
+        with pytest.raises(ModelMismatchError) as exc_info:
+            store2.initialize()
+
+        err = exc_info.value
+        assert err.stored_model == "model-v1"
+        assert err.configured_model == "model-v2"
+        assert "migrate-embeddings" in str(err)
+
+    def test_matching_model_slug_does_not_raise(self, tmp_path):
+        """Reopening with the same model slug must succeed without error."""
+        data_dir = tmp_path / "chroma"
+        store1 = ChromaVectorStore(data_dir, collection_name="col", model_slug="model-v1")
+        store1.initialize()
+        store1.close()
+
+        store2 = ChromaVectorStore(data_dir, collection_name="col", model_slug="model-v1")
+        store2.initialize()  # must not raise
+        assert store2.get_stored_model_slug() == "model-v1"
+        store2.close()
+
+    def test_legacy_collection_backfilled_with_model_slug(self, tmp_path):
+        """A collection with no stored slug must be backfilled on first open with slug."""
+        data_dir = tmp_path / "chroma"
+        # Create without model slug (simulates pre-M2.4 collection)
+        legacy = ChromaVectorStore(data_dir, collection_name="col")
+        legacy.initialize()
+        legacy.close()
+
+        # Reopen with model slug — must not raise, and must backfill
+        upgraded = ChromaVectorStore(data_dir, collection_name="col", model_slug="new-model")
+        upgraded.initialize()
+        assert upgraded.get_stored_model_slug() == "new-model"
+        upgraded.close()
+
+    def test_model_mismatch_error_attributes(self):
+        """ModelMismatchError must expose collection, stored_model, configured_model."""
+        err = ModelMismatchError("my_col", "model-a", "model-b")
+        assert err.collection == "my_col"
+        assert err.stored_model == "model-a"
+        assert err.configured_model == "model-b"

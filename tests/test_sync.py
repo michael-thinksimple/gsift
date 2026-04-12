@@ -436,6 +436,42 @@ class TestSync:
         assert sync.stats is sync._stats
 
 
+# ---------------------------------------------------------------------------
+# Regression tests — cascading delete
+# ---------------------------------------------------------------------------
+
+class TestCascadingDelete:
+    def test_deleted_file_not_in_search_results(self, vector_store):
+        """Regression: IncrementalSync.process_change DELETE removes vector so
+        file no longer appears in query results."""
+        from unittest.mock import MagicMock
+
+        file_id = "file_to_delete_abc123"
+        embedding = [0.1] * 16
+        vector_store.add(file_id, embedding, {"name": "gone.pdf", "path": "/docs/gone.pdf"})
+
+        # Confirm it's in the store before deletion
+        vector_store.add("anchor", [0.9] * 16, {"name": "anchor.pdf", "path": "/anchor.pdf"})
+        results_before = vector_store.query(embedding, n_results=10)
+        assert any(r["file_id"] == file_id for r in results_before)
+
+        # Run process_change DELETE with the real vector store
+        drive = MagicMock()
+        meta = MagicMock()
+        sync = IncrementalSync(drive_service=drive, metadata_store=meta, vector_store=vector_store)
+        change = ProcessedChange(file_id=file_id, action=ChangeAction.DELETE)
+        result = sync.process_change(change)
+
+        assert result is True
+        results_after = vector_store.query(embedding, n_results=10)
+        assert not any(r["file_id"] == file_id for r in results_after)
+
+    def test_vector_delete_is_idempotent(self, vector_store):
+        """Deleting an already-absent file_id must not raise."""
+        vector_store.delete("nonexistent_file_xyz")  # Must not raise
+        vector_store.delete("nonexistent_file_xyz")  # Second call also safe
+
+
 class TestShouldDoIncremental:
     def test_force_full_returns_false(self):
         drive, store = MagicMock(), MagicMock()

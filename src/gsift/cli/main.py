@@ -701,6 +701,11 @@ def process(
                         extraction_status="unsupported",
                         extraction_error=f"Unsupported MIME type: {file.mime_type}",
                     )
+                    if vector_store:
+                        try:
+                            vector_store.delete(file.file_id)
+                        except Exception:
+                            pass  # Idempotent — OK if no vector exists
                     stats["failed"] += 1
                     continue
 

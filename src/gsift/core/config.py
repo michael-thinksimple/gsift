@@ -214,6 +214,18 @@ class IndexConfig(BaseModel):
         default_factory=list,
         description="Drive paths to crawl",
     )
+    permission_refresh_enabled: bool = Field(
+        default=True,
+        description="Enable periodic permission refresh for indexed files",
+    )
+    permission_refresh_interval_hours: int = Field(
+        default=24,
+        description="Refresh permissions for files not updated in this many hours",
+    )
+    permission_refresh_batch_size: int = Field(
+        default=100,
+        description="Maximum files to refresh per sync run (prevents quota exhaustion)",
+    )
 
     @field_validator('paths', mode='before')
     @classmethod

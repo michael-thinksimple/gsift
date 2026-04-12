@@ -167,6 +167,7 @@ def index(
     from gsift.core.config import ensure_data_dir
     from gsift.core.drive import create_drive_service
     from gsift.crawler import CheckpointStore, DriveIndexer, IncrementalSync, hash_paths
+    from gsift.crawler.perm_refresh import run_permission_refresh_batch
     from gsift.storage.metadata import SQLiteMetadataStore
 
     cli_ctx = get_ctx(ctx)
@@ -336,18 +337,45 @@ def index(
                         if retried > 0 and verbose:
                             typer.echo(f"Retried {retried} previously failed files")
 
+                    # Periodic permission refresh (runs after sync, skipped on dry-run)
+                    perm_refreshed = 0
+                    perm_errors = 0
+                    if not dry_run and profile_config.index.permission_refresh_enabled:
+                        perm_refreshed, perm_errors = run_permission_refresh_batch(
+                            drive_service=drive,
+                            metadata_store=metadata_store,
+                            interval_hours=profile_config.index.permission_refresh_interval_hours,
+                            batch_size=profile_config.index.permission_refresh_batch_size,
+                        )
+
                     # Output results
                     if json_output:
                         output = stats.to_dict()
                         output["dry_run"] = dry_run
+                        if profile_config.index.permission_refresh_enabled:
+                            output["permission_refresh"] = {
+                                "refreshed": perm_refreshed,
+                                "errors": perm_errors,
+                            }
                         typer.echo(json.dumps(output, indent=2))
                     elif cron_mode:
                         typer.echo(f"index: {stats.format_summary()}")
+                        if profile_config.index.permission_refresh_enabled:
+                            typer.echo(
+                                f"perm-refresh: {perm_refreshed} refreshed, {perm_errors} errors"
+                            )
                     elif not quiet:
                         prefix = "[DRY RUN] " if dry_run else ""
                         typer.echo(f"{prefix}Sync complete: {stats.format_summary()}")
                         if stats.failed > 0:
                             typer.echo(f"  {stats.failed} failed (will retry on next sync)", err=True)
+                        if not dry_run and profile_config.index.permission_refresh_enabled and (
+                            perm_refreshed > 0 or perm_errors > 0
+                        ):
+                            typer.echo(
+                                f"  Permission refresh: {perm_refreshed} files updated"
+                                + (f", {perm_errors} errors" if perm_errors else "")
+                            )
 
                     raise typer.Exit(code=0 if stats.failed == 0 else 1)
 
@@ -419,18 +447,42 @@ def index(
                     indexed_path_hash=path_hash,
                 )
 
+                # Periodic permission refresh after full crawl
+                # (full crawl already stamps permissions_refreshed_at on every
+                # file via upsert_file_with_permissions, so the batch will be
+                # empty immediately after a fresh crawl — this is intentional)
+                perm_refreshed = 0
+                perm_errors = 0
+                if profile_config.index.permission_refresh_enabled:
+                    perm_refreshed, perm_errors = run_permission_refresh_batch(
+                        drive_service=drive,
+                        metadata_store=metadata_store,
+                        interval_hours=profile_config.index.permission_refresh_interval_hours,
+                        batch_size=profile_config.index.permission_refresh_batch_size,
+                    )
+
                 # Output results
                 if json_output:
-                    typer.echo(json.dumps({
+                    output = {
                         "status": "success" if stats.errors == 0 else "partial",
                         "mode": "full",
                         "files_found": stats.files_found,
                         "folders_processed": stats.folders_processed,
                         "errors": stats.errors,
                         "duration_seconds": stats.duration_seconds,
-                    }))
+                    }
+                    if profile_config.index.permission_refresh_enabled:
+                        output["permission_refresh"] = {
+                            "refreshed": perm_refreshed,
+                            "errors": perm_errors,
+                        }
+                    typer.echo(json.dumps(output))
                 elif cron_mode:
                     typer.echo(f"index: {stats.files_found} files, {stats.errors} errors")
+                    if profile_config.index.permission_refresh_enabled:
+                        typer.echo(
+                            f"perm-refresh: {perm_refreshed} refreshed, {perm_errors} errors"
+                        )
                 elif verbose:
                     typer.echo(
                         f"Index complete: {stats.files_found} files, "
@@ -438,6 +490,13 @@ def index(
                         f"{stats.errors} errors "
                         f"({stats.duration_seconds:.1f}s)"
                     )
+                    if profile_config.index.permission_refresh_enabled and (
+                        perm_refreshed > 0 or perm_errors > 0
+                    ):
+                        typer.echo(
+                            f"  Permission refresh: {perm_refreshed} files updated"
+                            + (f", {perm_errors} errors" if perm_errors else "")
+                        )
                 elif not quiet:
                     typer.echo(f"Index complete: {stats.files_found} files indexed")
                 elif stats.errors > 0:

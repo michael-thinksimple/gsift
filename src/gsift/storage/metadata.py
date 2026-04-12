@@ -78,6 +78,7 @@ class SQLiteMetadataStore:
             "ALTER TABLE processing_status ADD COLUMN extracted_text TEXT",
             "ALTER TABLE processing_status ADD COLUMN extracted_at DATETIME",
             "ALTER TABLE processing_status ADD COLUMN perm_hash VARCHAR(64)",
+            "ALTER TABLE files ADD COLUMN permissions_refreshed_at DATETIME",
         ]
         with self.engine.connect() as conn:
             for sql in migrations:
@@ -183,8 +184,12 @@ class SQLiteMetadataStore:
             permissions: List of permission dictionaries from Drive API.
         """
         with Session(self.engine) as session:
-            # Upsert file
-            file_data = {"file_id": file_id, **metadata}
+            # Upsert file — stamp permissions_refreshed_at since we have fresh permission data
+            file_data = {
+                "file_id": file_id,
+                "permissions_refreshed_at": datetime.utcnow(),
+                **metadata,
+            }
             file_obj = File(**file_data)
             file_obj = session.merge(file_obj)
 
@@ -531,6 +536,95 @@ class SQLiteMetadataStore:
                 .filter(ProcessingStatus.embedding_status == "completed")
                 .all()
             )
+
+    def get_files_needing_permission_refresh(
+        self,
+        interval_hours: int = 24,
+        batch_size: int = 100,
+    ) -> list[str]:
+        """Return file IDs whose permissions are stale and need refreshing.
+
+        Selects files where permissions_refreshed_at IS NULL or older than
+        interval_hours. Returns at most batch_size file IDs, ordered by
+        permissions_refreshed_at ascending (oldest first).
+
+        Args:
+            interval_hours: Age threshold in hours. Files last refreshed more
+                than this many hours ago are included.
+            batch_size: Maximum number of file IDs to return.
+
+        Returns:
+            List of file_id strings needing a permission refresh.
+        """
+        from datetime import timedelta
+        from sqlalchemy import or_
+
+        cutoff = datetime.utcnow() - timedelta(hours=interval_hours)
+
+        with Session(self.engine) as session:
+            stmt = (
+                select(File.file_id)
+                .where(
+                    or_(
+                        File.permissions_refreshed_at.is_(None),
+                        File.permissions_refreshed_at < cutoff,
+                    )
+                )
+                .order_by(File.permissions_refreshed_at.asc().nullsfirst())
+                .limit(batch_size)
+            )
+            return list(session.scalars(stmt).all())
+
+    def refresh_file_permissions(
+        self,
+        file_id: str,
+        permissions: list[dict],
+    ) -> None:
+        """Replace permissions for a file and stamp permissions_refreshed_at.
+
+        Called by the periodic permission refresh batch. Does NOT touch any
+        other file metadata fields (unlike upsert_file_with_permissions).
+
+        Args:
+            file_id: The Google Drive file ID.
+            permissions: Fresh list of permission dicts from Drive API.
+                Pass an empty list to clear all permissions (e.g. on 403).
+        """
+        with Session(self.engine) as session:
+            file_obj = session.get(File, file_id)
+            if not file_obj:
+                return
+
+            # Replace permissions
+            session.query(Permission).filter(
+                Permission.file_id == file_id
+            ).delete()
+
+            for perm in permissions:
+                inherited = False
+                inherited_from = None
+                for detail in perm.get("permissionDetails", []):
+                    if detail.get("inherited"):
+                        inherited = True
+                        inherited_from = detail.get("inheritedFrom")
+                        break
+
+                session.add(Permission(
+                    file_id=file_id,
+                    permission_id=perm.get("id", ""),
+                    type=perm.get("type", "unknown"),
+                    role=perm.get("role", "reader"),
+                    email_address=perm.get("emailAddress"),
+                    domain=perm.get("domain"),
+                    display_name=perm.get("displayName"),
+                    inherited=inherited,
+                    inherited_from=inherited_from,
+                    expiration_time=_parse_datetime(perm.get("expirationTime")),
+                    deleted=perm.get("deleted", False),
+                ))
+
+            file_obj.permissions_refreshed_at = datetime.utcnow()
+            session.commit()
 
     def get_status_stats(self) -> dict:
         """Get aggregated index statistics for status command.

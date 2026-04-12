@@ -1,29 +1,22 @@
 """FastAPI application for gsift server.
 
-Security: Binds ONLY to Tailscale interface (100.x.x.x).
-Refuses to start if no Tailscale interface is found.
+Provides semantic search API with configurable auth, CORS, and binding.
 """
 
 import ipaddress
 import socket
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Optional
 
 import psutil
 
 
 def get_tailscale_ip() -> Optional[str]:
-    """Find the Tailscale interface IP address.
-
-    Returns:
-        The Tailscale IP (100.x.x.x) if found, None otherwise.
-    """
+    """Find the Tailscale interface IP address."""
     for iface_name, addrs in psutil.net_if_addrs().items():
         for addr in addrs:
             if addr.family == socket.AF_INET:
                 ip = addr.address
-                # Tailscale uses 100.64.0.0/10 (CGNAT range)
                 try:
                     ip_obj = ipaddress.ip_address(ip)
                     if ip_obj in ipaddress.ip_network("100.64.0.0/10"):
@@ -74,33 +67,58 @@ def create_app(
     Returns:
         FastAPI application instance
     """
-    from fastapi import FastAPI, HTTPException, Query
+    from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
+    from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
+    from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+    from pydantic import BaseModel, Field
 
     from gsift.core import load_config
-    from gsift.core.config import ensure_data_dir
+    from gsift.core.config import ServerConfig, ensure_data_dir
     from gsift.embedding import EmbeddingService
     from gsift.search import Searcher
     from gsift.storage.metadata import SQLiteMetadataStore
     from gsift.storage.vectors import ChromaVectorStore
 
+    config = load_config()
+    profile_config = config.profiles.get(profile_name)
+    server_config = profile_config.server if profile_config else ServerConfig()
+
     app = FastAPI(
         title="gsift",
-        description="Semantic search for Google Drive",
+        description="Semantic search API for Google Drive",
         version="1.0.0",
     )
+
+    # CORS
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=server_config.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Auth
+    security = HTTPBearer(auto_error=False)
+
+    async def verify_api_key(
+        credentials: Optional[HTTPAuthorizationCredentials] = Security(security),
+    ):
+        if not server_config.api_key:
+            return
+        if not credentials or credentials.credentials != server_config.api_key:
+            raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
     # Store state
     app.state.profile_name = profile_name
     app.state.user_email = user_email
     app.state.searcher = None
+    app.state.metadata_store = None
 
     @app.on_event("startup")
     async def startup():
         """Initialize search services."""
-        config = load_config()
-        profile_config = config.profiles.get(profile_name)
-
         if not profile_config:
             raise RuntimeError(f"Profile '{profile_name}' not found")
 
@@ -115,6 +133,7 @@ def create_app(
         vector_store.initialize()
         embedding_service = EmbeddingService(profile_config.embedding)
 
+        app.state.metadata_store = metadata_store
         app.state.searcher = Searcher(
             embedding_service=embedding_service,
             vector_store=vector_store,
@@ -126,8 +145,8 @@ def create_app(
         """Health check endpoint."""
         return {"status": "ok", "profile": profile_name}
 
-    @app.get("/search")
-    async def search(
+    @app.get("/search", dependencies=[Depends(verify_api_key)])
+    async def search_get(
         q: str = Query(..., description="Search query"),
         limit: int = Query(25, ge=1, le=100, description="Max results"),
         offset: int = Query(0, ge=0, description="Skip N results"),
@@ -135,48 +154,120 @@ def create_app(
         include_summary: bool = Query(False, description="Include summaries"),
         type: Optional[str] = Query(None, description="Filter by type"),
     ):
-        """Search indexed files."""
-        if not app.state.searcher:
+        """Search indexed files (GET)."""
+        return _do_search(
+            app, q, limit, offset, folder, include_summary, type
+        )
+
+    class SearchBody(BaseModel):
+        query: str = Field(..., description="Search query")
+        limit: int = Field(25, ge=1, le=100, description="Max results")
+        offset: int = Field(0, ge=0, description="Skip N results")
+        folder: Optional[str] = Field(None, description="Limit to folder path")
+        include_summary: bool = Field(False, description="Include summaries")
+        type: Optional[str] = Field(None, description="Filter by type")
+
+    @app.post("/search", dependencies=[Depends(verify_api_key)])
+    async def search_post(body: SearchBody):
+        """Search indexed files (POST with JSON body)."""
+        return _do_search(
+            app, body.query, body.limit, body.offset,
+            body.folder, body.include_summary, body.type,
+        )
+
+    @app.get("/documents/{file_id}", dependencies=[Depends(verify_api_key)])
+    async def get_document(file_id: str):
+        """Get full metadata and summary for a document."""
+        if not app.state.metadata_store:
             raise HTTPException(status_code=503, detail="Server not initialized")
 
-        if not app.state.user_email:
-            raise HTTPException(status_code=500, detail="Server user_email not configured")
+        file_data = app.state.metadata_store.get_file_with_permissions(file_id)
+        if not file_data:
+            raise HTTPException(status_code=404, detail=f"Document not found: {file_id}")
 
-        filters = {}
-        if type:
-            filters["type"] = type
+        return {
+            "file_id": file_data["file_id"],
+            "name": file_data["name"],
+            "path": file_data["path"],
+            "mime_type": file_data["mime_type"],
+            "web_view_link": file_data.get("web_view_link"),
+            "size_bytes": file_data.get("size_bytes"),
+            "created_time": file_data["created_time"].isoformat() if file_data.get("created_time") else None,
+            "modified_time": file_data["modified_time"].isoformat() if file_data.get("modified_time") else None,
+            "summary": file_data.get("summary"),
+        }
 
-        try:
-            results = app.state.searcher.search(
-                query=q,
-                user_email=app.state.user_email,
-                limit=limit,
-                offset=offset,
-                folder=folder,
-                include_summary=include_summary,
-                filters=filters if filters else None,
-            )
+    @app.get("/sources", dependencies=[Depends(verify_api_key)])
+    async def list_sources():
+        """List indexed sources/folders."""
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
 
-            return {
-                "query": q,
-                "count": len(results),
-                "results": [
-                    {
-                        "file_id": r.file_id,
-                        "name": r.name,
-                        "path": r.path,
-                        "mime_type": r.mime_type,
-                        "web_view_link": r.web_view_link,
-                        "score": round(r.score, 4),
-                        "created_time": r.created_time.isoformat() if r.created_time else None,
-                        "modified_time": r.modified_time.isoformat() if r.modified_time else None,
-                        "size_bytes": r.size_bytes,
-                        **({"summary": r.summary} if r.summary else {}),
-                    }
-                    for r in results
-                ],
-            }
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+        stats = app.state.metadata_store.get_status_stats()
+        return {
+            "files_indexed": stats["files_indexed"],
+            "files_embedded": stats["files_embedded"],
+            "files_summarized": stats["files_summarized"],
+            "files_pending": stats["files_pending"],
+            "files_failed": stats["files_failed"],
+            "last_crawl_time": stats["last_crawl_time"],
+            "last_process_time": stats["last_process_time"],
+        }
+
+    @app.get("/stats", dependencies=[Depends(verify_api_key)])
+    async def get_stats():
+        """Get full index statistics."""
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        return app.state.metadata_store.get_status_stats()
 
     return app
+
+
+def _do_search(app, q, limit, offset, folder, include_summary, type_filter):
+    """Shared search logic for GET and POST endpoints."""
+    from fastapi import HTTPException
+
+    if not app.state.searcher:
+        raise HTTPException(status_code=503, detail="Server not initialized")
+
+    if not app.state.user_email:
+        raise HTTPException(status_code=500, detail="Server user_email not configured")
+
+    filters = {}
+    if type_filter:
+        filters["type"] = type_filter
+
+    try:
+        results = app.state.searcher.search(
+            query=q,
+            user_email=app.state.user_email,
+            limit=limit,
+            offset=offset,
+            folder=folder,
+            include_summary=include_summary,
+            filters=filters if filters else None,
+        )
+
+        return {
+            "query": q,
+            "count": len(results),
+            "results": [
+                {
+                    "file_id": r.file_id,
+                    "name": r.name,
+                    "path": r.path,
+                    "mime_type": r.mime_type,
+                    "web_view_link": r.web_view_link,
+                    "score": round(r.score, 4),
+                    "created_time": r.created_time.isoformat() if r.created_time else None,
+                    "modified_time": r.modified_time.isoformat() if r.modified_time else None,
+                    "size_bytes": r.size_bytes,
+                    **({"summary": r.summary} if r.summary else {}),
+                }
+                for r in results
+            ],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

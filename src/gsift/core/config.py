@@ -173,6 +173,27 @@ class MediaConfig(BaseModel):
     )
 
 
+class ServerConfig(BaseModel):
+    """HTTP server configuration."""
+
+    api_key: Optional[str] = Field(
+        default=None,
+        description="API key for Bearer token auth. None = no auth required.",
+    )
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["*"],
+        description="Allowed CORS origins. ['*'] allows all.",
+    )
+    host: str = Field(
+        default="127.0.0.1",
+        description="Bind address. Use 0.0.0.0 for all interfaces, 127.0.0.1 for local only.",
+    )
+    require_tailscale: bool = Field(
+        default=False,
+        description="Require Tailscale interface for binding (legacy behavior).",
+    )
+
+
 class IndexPathConfig(BaseModel):
     """Configuration for a single Drive path to index."""
 
@@ -234,6 +255,10 @@ class ProfileConfig(BaseModel):
     media: MediaConfig = Field(
         default_factory=MediaConfig,
         description="Media processing configuration for images/videos",
+    )
+    server: ServerConfig = Field(
+        default_factory=ServerConfig,
+        description="HTTP server configuration",
     )
 
 

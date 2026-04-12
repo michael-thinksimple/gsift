@@ -2787,16 +2787,21 @@ def serve(
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
 
-    # SECURITY: Only bind to Tailscale interface
-    tailscale_ip = get_tailscale_ip()
-    if not tailscale_ip:
-        error = GsiftError(
-            code="NETWORK_ERROR",
-            message="Tailscale interface not found",
-            details={"hint": "Server only binds to Tailscale for security. Ensure Tailscale is connected."},
-        )
-        typer.echo(format_error(error, json_output), err=True)
-        raise typer.Exit(code=1)
+    server_config = profile_config.server
+
+    # Determine bind host
+    if server_config.require_tailscale:
+        bind_host = get_tailscale_ip()
+        if not bind_host:
+            error = GsiftError(
+                code="NETWORK_ERROR",
+                message="Tailscale interface not found",
+                details={"hint": "Server configured to require Tailscale. Ensure Tailscale is connected or set server.require_tailscale: false."},
+            )
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+    else:
+        bind_host = server_config.host
 
     # Get authenticated user email (for permission filtering)
     client_secrets_path = None
@@ -2831,13 +2836,14 @@ def serve(
         typer.echo(f"Starting gsift server...")
         typer.echo(f"  Profile: {profile_name}")
         typer.echo(f"  User: {user_email}")
-        typer.echo(f"  Binding to: http://{tailscale_ip}:{port}")
+        typer.echo(f"  Binding to: http://{bind_host}:{port}")
+        if server_config.api_key:
+            typer.echo(f"  Auth: API key required")
         typer.echo()
-        typer.echo("Remote clients can connect with:")
-        typer.echo(f"  gsift --remote http://{tailscale_ip}:{port} search \"your query\"")
+        typer.echo("API docs: http://{bind_host}:{port}/docs")
         typer.echo()
 
-        uvicorn.run(server_app, host=tailscale_ip, port=port, log_level="info")
+        uvicorn.run(server_app, host=bind_host, port=port, log_level="info")
 
     except ImportError:
         error = GsiftError(

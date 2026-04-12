@@ -58,6 +58,9 @@ server = [
     "uvicorn>=0.34.0",
     "psutil>=6.0.0",
 ]
+mcp = [
+    "mcp>=1.0.0",
+]
 client = [
     "httpx>=0.28.0",
 ]

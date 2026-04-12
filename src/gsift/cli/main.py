@@ -2854,6 +2854,116 @@ def serve(
         raise typer.Exit(code=1)
 
 
+@app.command()
+def mcp(
+    ctx: typer.Context,
+    transport: str = typer.Option("stdio", "--transport", "-t", help="Transport: stdio or sse"),
+    port: int = typer.Option(8081, "--port", "-p", help="Port for SSE transport"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Host for SSE transport"),
+) -> None:
+    """Start MCP server for AI agent integration.
+
+    Exposes gsift search as MCP tools: search_documents, get_document, list_sources.
+
+    Examples:
+        gsift mcp                          # Start stdio server (for Claude Desktop)
+        gsift mcp --transport sse          # Start SSE server on localhost:8081
+        gsift mcp -t sse --port 9000       # SSE on custom port
+        gsift --profile work mcp           # Use 'work' profile
+    """
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Get user email for permission filtering (optional for MCP)
+    user_email = None
+    try:
+        from gsift.auth import OAuthManager
+        client_secrets_path = None
+        if profile_config.oauth_client_secret:
+            client_secrets_path = Path(profile_config.oauth_client_secret)
+        oauth = OAuthManager(profile_name, client_secrets_path)
+        if oauth.is_authenticated:
+            user_email = oauth.get_user_email()
+    except Exception:
+        pass
+
+    try:
+        from gsift.mcp import create_mcp_server
+
+        server = create_mcp_server(profile_name=profile_name, user_email=user_email)
+
+        if transport == "stdio":
+            import asyncio
+            from mcp.server.stdio import stdio_server
+
+            async def run_stdio():
+                async with stdio_server() as (read_stream, write_stream):
+                    await server.run(read_stream, write_stream, server.create_initialization_options())
+
+            asyncio.run(run_stdio())
+
+        elif transport == "sse":
+            import uvicorn
+            from mcp.server.sse import SseServerTransport
+            from starlette.applications import Starlette
+            from starlette.routing import Mount, Route
+
+            sse = SseServerTransport("/messages/")
+
+            async def handle_sse(request):
+                async with sse.connect_sse(request.scope, request.receive, request._send) as (read_stream, write_stream):
+                    await server.run(read_stream, write_stream, server.create_initialization_options())
+
+            starlette_app = Starlette(
+                routes=[
+                    Route("/sse", endpoint=handle_sse),
+                    Mount("/messages/", app=sse.handle_post_message),
+                ],
+            )
+
+            typer.echo(f"Starting gsift MCP server (SSE)...")
+            typer.echo(f"  Profile: {profile_name}")
+            if user_email:
+                typer.echo(f"  User: {user_email}")
+            typer.echo(f"  Endpoint: http://{host}:{port}/sse")
+            typer.echo()
+
+            uvicorn.run(starlette_app, host=host, port=port, log_level="info")
+
+        else:
+            error = GsiftError(
+                code="CONFIG_ERROR",
+                message=f"Unknown transport: {transport}. Use 'stdio' or 'sse'.",
+            )
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+    except ImportError as e:
+        error = GsiftError(
+            code="MISSING_DEPENDENCY",
+            message="MCP dependencies not installed",
+            details={"hint": "Install with: pip install gsift[mcp]", "error": str(e)},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    except Exception as e:
+        error = GsiftError(code="MCP_ERROR", message=f"MCP server failed: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+
 def cli() -> None:
     """Entry point for CLI.
 

@@ -60,9 +60,31 @@ class SQLiteMetadataStore:
 
         This method is idempotent - safe to call multiple times.
         Creates the parent directory if needed.
+        Runs lightweight ADD COLUMN migrations for new columns on existing DBs.
         """
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         Base.metadata.create_all(self.engine)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Apply additive schema migrations for existing databases.
+
+        Uses try/except on OperationalError so migrations are idempotent —
+        safe to run against both new and existing databases.
+        """
+        from sqlalchemy.exc import OperationalError
+
+        migrations = [
+            "ALTER TABLE processing_status ADD COLUMN extracted_text TEXT",
+            "ALTER TABLE processing_status ADD COLUMN extracted_at DATETIME",
+        ]
+        with self.engine.connect() as conn:
+            for sql in migrations:
+                try:
+                    conn.execute(__import__("sqlalchemy").text(sql))
+                    conn.commit()
+                except OperationalError:
+                    pass  # Column already exists
 
     def get_file(self, file_id: str) -> Optional[dict]:
         """Retrieve file metadata by Google Drive file ID.
@@ -373,6 +395,31 @@ class SQLiteMetadataStore:
             status.last_attempt = datetime.utcnow()
             status.attempts += 1
 
+            session.commit()
+
+    def update_extracted_text(
+        self,
+        file_id: str,
+        extracted_text: str,
+        extracted_at: Optional[datetime] = None,
+    ) -> None:
+        """Persist the extracted text for a file to avoid re-extraction on retry.
+
+        Args:
+            file_id: The Google Drive file ID.
+            extracted_text: Raw text extracted from the file.
+            extracted_at: Timestamp of extraction (defaults to utcnow).
+        """
+        from datetime import datetime as _datetime
+
+        with Session(self.engine) as session:
+            status = session.get(ProcessingStatus, file_id)
+            if not status:
+                status = ProcessingStatus(file_id=file_id, attempts=0)
+                session.add(status)
+
+            status.extracted_text = extracted_text
+            status.extracted_at = extracted_at or _datetime.utcnow()
             session.commit()
 
     def get_files_for_embedding(

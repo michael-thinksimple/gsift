@@ -770,6 +770,12 @@ def process(
                         summary_status="pending",
                     )
 
+                    # Persist extracted text so --retry-summaries can skip re-extraction
+                    metadata_store.update_extracted_text(
+                        file_id=file.file_id,
+                        extracted_text=result.content,
+                    )
+
                     # Generate summary (passes full content - no truncation)
                     summary_result = summarizer.summarize(file.file_id, result.content)
 
@@ -841,31 +847,39 @@ def process(
                 if verbose:
                     logger.info(f"Re-summarizing: {file.name}")
 
-                # Get extracted content from file.summary field or re-extract
-                # For now, we need to re-extract since content isn't stored
-                extractor = None
-                if workspace_extractor.can_extract(file.mime_type):
-                    extractor = workspace_extractor
-                elif binary_extractor.can_extract(file.mime_type):
-                    extractor = binary_extractor
+                # Use persisted extracted text if available to avoid re-extraction
+                extracted_content = None
+                if (
+                    file.processing_status
+                    and file.processing_status.extracted_text
+                ):
+                    extracted_content = file.processing_status.extracted_text
+                else:
+                    # Fallback: re-extract from Drive
+                    extractor = None
+                    if workspace_extractor.can_extract(file.mime_type):
+                        extractor = workspace_extractor
+                    elif binary_extractor.can_extract(file.mime_type):
+                        extractor = binary_extractor
 
-                if not extractor:
-                    stats["failed"] += 1
-                    continue
+                    if not extractor:
+                        stats["failed"] += 1
+                        continue
 
-                # Re-extract content (needed for summarization)
-                result = extractor.extract(file.file_id, file.mime_type)
-                if not result.success:
-                    metadata_store.update_processing_status(
-                        file.file_id,
-                        summary_status="failed",
-                        summary_error=f"Re-extraction failed: {result.error}",
-                    )
-                    stats["failed"] += 1
-                    continue
+                    result = extractor.extract(file.file_id, file.mime_type)
+                    if not result.success:
+                        metadata_store.update_processing_status(
+                            file.file_id,
+                            summary_status="failed",
+                            summary_error=f"Re-extraction failed: {result.error}",
+                        )
+                        stats["failed"] += 1
+                        continue
+
+                    extracted_content = result.content
 
                 # Generate summary
-                summary_result = summarizer.summarize(file.file_id, result.content)
+                summary_result = summarizer.summarize(file.file_id, extracted_content)
 
                 if summary_result.success:
                     metadata_store.update_processing_status(

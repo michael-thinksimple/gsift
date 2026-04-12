@@ -387,3 +387,60 @@ class TestUpsertFileWithPermissions:
 
     def test_get_file_with_permissions_returns_none_for_missing(self, db_store):
         assert db_store.get_file_with_permissions("does_not_exist") is None
+
+
+# ---------------------------------------------------------------------------
+# update_extracted_text (M1.3)
+# ---------------------------------------------------------------------------
+
+class TestUpdateExtractedText:
+    def _seed_file(self, db_store, file_id: str = "f1") -> None:
+        db_store.upsert_file(
+            file_id,
+            {"name": "doc.pdf", "mime_type": "application/pdf", "path": "/doc.pdf"},
+        )
+        db_store.update_processing_status(file_id, extraction_status="completed")
+
+    def test_stores_extracted_text_on_processing_status(self, db_store):
+        self._seed_file(db_store)
+        db_store.update_extracted_text("f1", "Hello world content")
+        from sqlalchemy.orm import Session
+        from gsift.storage.models import ProcessingStatus
+        with Session(db_store.engine) as session:
+            status = session.get(ProcessingStatus, "f1")
+            assert status.extracted_text == "Hello world content"
+            assert status.extracted_at is not None
+
+    def test_creates_processing_status_if_missing(self, db_store):
+        """update_extracted_text must work even when ProcessingStatus row doesn't exist yet."""
+        db_store.upsert_file(
+            "f2",
+            {"name": "new.pdf", "mime_type": "application/pdf", "path": "/new.pdf"},
+        )
+        db_store.update_extracted_text("f2", "some text")
+        from sqlalchemy.orm import Session
+        from gsift.storage.models import ProcessingStatus
+        with Session(db_store.engine) as session:
+            status = session.get(ProcessingStatus, "f2")
+            assert status is not None
+            assert status.extracted_text == "some text"
+
+    def test_update_is_idempotent_second_call_overwrites(self, db_store):
+        self._seed_file(db_store)
+        db_store.update_extracted_text("f1", "first version")
+        db_store.update_extracted_text("f1", "second version")
+        from sqlalchemy.orm import Session
+        from gsift.storage.models import ProcessingStatus
+        with Session(db_store.engine) as session:
+            status = session.get(ProcessingStatus, "f1")
+            assert status.extracted_text == "second version"
+
+
+# ---------------------------------------------------------------------------
+# _migrate idempotency (M1.3)
+# ---------------------------------------------------------------------------
+
+class TestMigrateIdempotency:
+    def test_initialize_twice_does_not_raise(self, db_store):
+        """Calling initialize() again on an existing DB must not raise."""
+        db_store.initialize()  # second call — migration re-runs idempotently

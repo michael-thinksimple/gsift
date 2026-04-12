@@ -133,6 +133,10 @@ class ProcessingStatus(Base):
     embedding_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     embedding_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
+    # Persisted extracted text (avoids re-extraction on --retry-summaries)
+    extracted_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    extracted_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
     # Relationship back to File
     file: Mapped["File"] = relationship(back_populates="processing_status")
 

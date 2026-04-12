@@ -89,6 +89,7 @@ class SQLiteMetadataStore:
                     "md5_checksum": result.md5_checksum,
                     "web_view_link": result.web_view_link,
                     "indexed_at": result.indexed_at,
+                    "source": result.source,
                 }
             return None
 
@@ -227,6 +228,7 @@ class SQLiteMetadataStore:
                 "web_view_link": result.web_view_link,
                 "indexed_at": result.indexed_at,
                 "summary": result.summary,
+                "source": result.source,
                 "permissions": [
                     {
                         "permission_id": p.permission_id,
@@ -730,6 +732,7 @@ class SQLiteMetadataStore:
                     "modified_time": f.modified_time,
                     "web_view_link": f.web_view_link,
                     "summary": f.summary,
+                    "source": f.source,
                     "permissions": [
                         {
                             "type": p.type,

@@ -39,6 +39,7 @@ class File(Base):
     web_view_link: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     indexed_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
     summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="drive")
 
     # Relationships
     permissions: Mapped[List["Permission"]] = relationship(

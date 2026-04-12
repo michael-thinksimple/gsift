@@ -67,7 +67,13 @@ def create_app(
     Returns:
         FastAPI application instance
     """
-    from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
+    import hashlib
+    import mimetypes
+    import uuid
+    from datetime import datetime
+    from pathlib import Path
+
+    from fastapi import Depends, FastAPI, File as FastAPIFile, HTTPException, Query, Request, Security, UploadFile
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -221,6 +227,120 @@ def create_app(
             raise HTTPException(status_code=503, detail="Server not initialized")
 
         return app.state.metadata_store.get_status_stats()
+
+    @app.post("/upload", dependencies=[Depends(verify_api_key)])
+    async def upload_file(file: UploadFile = FastAPIFile(...)):
+        """Upload a file for indexing through the extraction pipeline.
+
+        Accepts multipart file upload, stores locally, and processes through
+        extraction → summarization → embedding pipeline.
+        """
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        from gsift.extraction import SUPPORTED_MIME_TYPES, LocalExtractor
+        from gsift.extraction.summarizer import create_summarizer
+
+        content_type = file.content_type
+        if not content_type:
+            guessed, _ = mimetypes.guess_type(file.filename or "")
+            content_type = guessed or "application/octet-stream"
+
+        if content_type not in SUPPORTED_MIME_TYPES:
+            raise HTTPException(
+                status_code=415,
+                detail=f"Unsupported file type: {content_type}",
+            )
+
+        data_dir = ensure_data_dir(profile_name)
+        uploads_dir = data_dir / "uploads"
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+
+        file_id = str(uuid.uuid4())
+        safe_name = Path(file.filename).name if file.filename else file_id
+        dest = uploads_dir / f"{file_id}_{safe_name}"
+
+        content_bytes = await file.read()
+        dest.write_bytes(content_bytes)
+
+        md5 = hashlib.md5(content_bytes).hexdigest()
+        now = datetime.utcnow()
+
+        app.state.metadata_store.upsert_file(file_id, {
+            "name": safe_name,
+            "mime_type": content_type,
+            "path": f"/uploads/{safe_name}",
+            "parent_id": None,
+            "drive_id": None,
+            "size_bytes": len(content_bytes),
+            "created_time": now,
+            "modified_time": now,
+            "md5_checksum": md5,
+            "web_view_link": None,
+            "indexed_at": now,
+            "source": "upload",
+        })
+
+        app.state.metadata_store.update_processing_status(
+            file_id, extraction_status="pending",
+        )
+
+        result = {"file_id": file_id, "name": safe_name, "status": "indexed"}
+
+        extractor = LocalExtractor()
+        if extractor.can_extract(content_type):
+            extraction = extractor.extract(file_id, content_type, dest)
+            if extraction.success:
+                app.state.metadata_store.update_processing_status(
+                    file_id, extraction_status="completed", summary_status="pending",
+                )
+                result["extraction"] = "completed"
+
+                summarizer = create_summarizer(profile_config.llm)
+                summary_result = summarizer.summarize(file_id, extraction.content)
+                if summary_result.success:
+                    app.state.metadata_store.update_processing_status(
+                        file_id,
+                        summary_status="completed",
+                        summary=summary_result.summary,
+                    )
+                    result["summary"] = "completed"
+
+                    embed_result = app.state.searcher.embedding_service.embed_one(
+                        file_id=file_id,
+                        path=f"/uploads/{safe_name}",
+                        name=safe_name,
+                        summary=summary_result.summary,
+                    )
+                    if embed_result.success:
+                        app.state.searcher.vector_store.add(
+                            file_id=file_id,
+                            embedding=embed_result.embedding,
+                            metadata={"path": f"/uploads/{safe_name}", "name": safe_name},
+                        )
+                        app.state.metadata_store.update_embedding_status(
+                            file_id,
+                            embedding_status="completed",
+                            embedding_hash=embed_result.content_hash,
+                        )
+                        result["embedding"] = "completed"
+                    else:
+                        app.state.metadata_store.update_embedding_status(
+                            file_id, embedding_status="failed", embedding_error=embed_result.error,
+                        )
+                        result["embedding"] = "failed"
+                else:
+                    app.state.metadata_store.update_processing_status(
+                        file_id, summary_status="failed", summary_error=summary_result.error,
+                    )
+                    result["summary"] = "failed"
+            else:
+                app.state.metadata_store.update_processing_status(
+                    file_id, extraction_status="failed", extraction_error=extraction.error,
+                )
+                result["extraction"] = "failed"
+
+        return result
 
     return app
 

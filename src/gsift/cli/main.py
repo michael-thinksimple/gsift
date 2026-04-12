@@ -2970,6 +2970,191 @@ def mcp(
         raise typer.Exit(code=1)
 
 
+@app.command()
+def upload(
+    ctx: typer.Context,
+    files: list[Path] = typer.Argument(..., help="File(s) to upload and index"),
+    process_now: bool = typer.Option(
+        True, "--process/--no-process", help="Process through extraction pipeline immediately"
+    ),
+    do_embed: bool = typer.Option(
+        True, "--embed/--no-embed", help="Generate embeddings after processing"
+    ),
+) -> None:
+    """Upload local files for indexing and search.
+
+    Uploads files into the gsift index, processes them through the
+    extraction → summarization → embedding pipeline, making them
+    searchable alongside Google Drive documents.
+
+    Examples:
+        gsift upload report.pdf
+        gsift upload doc1.pdf doc2.docx notes.txt
+        gsift upload --no-process report.pdf    # Index only, process later
+    """
+    import hashlib
+    import mimetypes
+    import uuid
+    from datetime import datetime
+
+    from gsift.core.config import ensure_data_dir
+    from gsift.extraction import SUPPORTED_MIME_TYPES, LocalExtractor
+    from gsift.extraction.summarizer import create_summarizer
+    from gsift.storage.metadata import SQLiteMetadataStore
+
+    cli_ctx = get_ctx(ctx)
+    config = cli_ctx.get("config")
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+    cron_mode = cli_ctx.get("cron", False)
+
+    profile_config = config.profiles.get(profile_name)
+    if not profile_config:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message=f"Profile '{profile_name}' not found",
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    data_dir = ensure_data_dir(profile_name)
+    uploads_dir = data_dir / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+
+    db_path = data_dir / "metadata.db"
+    metadata_store = SQLiteMetadataStore(db_path)
+    metadata_store.initialize()
+
+    stats = {"uploaded": 0, "extracted": 0, "summarized": 0, "embedded": 0, "failed": 0}
+    results = []
+
+    extractor = LocalExtractor() if process_now else None
+    summarizer = create_summarizer(profile_config.llm) if process_now else None
+
+    embedder = None
+    vector_store = None
+    if do_embed and process_now:
+        from gsift.embedding import EmbeddingService
+        from gsift.storage.vectors import ChromaVectorStore
+
+        embedder = EmbeddingService(profile_config.embedding)
+        vector_store = ChromaVectorStore(data_dir)
+        vector_store.initialize()
+        vector_store.validate_dimensions(embedder.dimensions)
+
+    for file_path in files:
+        if not file_path.exists():
+            if not json_output:
+                typer.echo(f"File not found: {file_path}", err=True)
+            stats["failed"] += 1
+            continue
+
+        content_type, _ = mimetypes.guess_type(str(file_path))
+        if not content_type:
+            content_type = "application/octet-stream"
+
+        if content_type not in SUPPORTED_MIME_TYPES:
+            if not json_output:
+                typer.echo(f"Unsupported file type ({content_type}): {file_path}", err=True)
+            stats["failed"] += 1
+            continue
+
+        file_id = str(uuid.uuid4())
+        safe_name = file_path.name
+        dest = uploads_dir / f"{file_id}_{safe_name}"
+
+        content_bytes = file_path.read_bytes()
+        dest.write_bytes(content_bytes)
+
+        md5 = hashlib.md5(content_bytes).hexdigest()
+        now = datetime.utcnow()
+
+        metadata_store.upsert_file(file_id, {
+            "name": safe_name,
+            "mime_type": content_type,
+            "path": f"/uploads/{safe_name}",
+            "parent_id": None,
+            "drive_id": None,
+            "size_bytes": len(content_bytes),
+            "created_time": now,
+            "modified_time": now,
+            "md5_checksum": md5,
+            "web_view_link": None,
+            "indexed_at": now,
+            "source": "upload",
+        })
+
+        metadata_store.update_processing_status(file_id, extraction_status="pending")
+        stats["uploaded"] += 1
+
+        file_result = {"file_id": file_id, "name": safe_name, "status": "indexed"}
+
+        if process_now and extractor and extractor.can_extract(content_type):
+            extraction = extractor.extract(file_id, content_type, dest)
+            if extraction.success:
+                metadata_store.update_processing_status(
+                    file_id, extraction_status="completed", summary_status="pending",
+                )
+                stats["extracted"] += 1
+
+                if summarizer:
+                    summary_result = summarizer.summarize(file_id, extraction.content)
+                    if summary_result.success:
+                        metadata_store.update_processing_status(
+                            file_id, summary_status="completed", summary=summary_result.summary,
+                        )
+                        stats["summarized"] += 1
+                        file_result["summary"] = "completed"
+
+                        if embedder and vector_store:
+                            embed_result = embedder.embed_one(
+                                file_id=file_id,
+                                path=f"/uploads/{safe_name}",
+                                name=safe_name,
+                                summary=summary_result.summary,
+                            )
+                            if embed_result.success:
+                                vector_store.add(
+                                    file_id=file_id,
+                                    embedding=embed_result.embedding,
+                                    metadata={"path": f"/uploads/{safe_name}", "name": safe_name},
+                                )
+                                metadata_store.update_embedding_status(
+                                    file_id, embedding_status="completed", embedding_hash=embed_result.content_hash,
+                                )
+                                stats["embedded"] += 1
+                                file_result["embedding"] = "completed"
+                            else:
+                                metadata_store.update_embedding_status(
+                                    file_id, embedding_status="failed", embedding_error=embed_result.error,
+                                )
+                    else:
+                        metadata_store.update_processing_status(
+                            file_id, summary_status="failed", summary_error=summary_result.error,
+                        )
+            else:
+                metadata_store.update_processing_status(
+                    file_id, extraction_status="failed", extraction_error=extraction.error,
+                )
+                stats["failed"] += 1
+
+        if not json_output and not cron_mode:
+            typer.echo(f"Uploaded: {safe_name} ({file_id})")
+
+        results.append(file_result)
+
+    if json_output:
+        typer.echo(json.dumps({"files": results, "stats": stats}))
+    elif cron_mode:
+        typer.echo(f"upload: {stats['uploaded']} files, {stats['failed']} errors")
+    else:
+        typer.echo(
+            f"\nDone: {stats['uploaded']} uploaded, {stats['extracted']} extracted, "
+            f"{stats['summarized']} summarized, {stats['embedded']} embedded, "
+            f"{stats['failed']} failed"
+        )
+
+
 def cli() -> None:
     """Entry point for CLI.
 

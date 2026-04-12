@@ -1,15 +1,23 @@
 """Search orchestration with semantic matching and permission filtering."""
 
+import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from gsift.embedding import EmbeddingService
 from gsift.search.bm25_index import BM25Index
 from gsift.search.permission_filter import can_access_file, extract_user_domain
-from gsift.search.query_parser import parse_query
+from gsift.search.query_parser import (
+    extract_date_filters,
+    extract_negated_terms,
+    extract_owner_filters,
+    parse_query,
+)
 from gsift.storage.metadata import SQLiteMetadataStore
 from gsift.storage.vectors import ChromaVectorStore
+
+logger = logging.getLogger(__name__)
 
 # RRF constant from the original paper (Cormack et al., 2009)
 _RRF_K = 60
@@ -187,7 +195,7 @@ class Searcher:
         Returns:
             List of SearchResult objects, sorted by relevance (highest first)
         """
-        # Parse inline filters from query
+        # Parse inline filters from query (returns AST + backward-compat fields)
         parsed = parse_query(query)
 
         # Combine CLI filters with inline filters (inline takes precedence)
@@ -197,25 +205,42 @@ class Searcher:
         if folder:
             combined_filters["folder"] = folder
 
+        # Extract AST-derived post-retrieval constraints
+        negated_terms = extract_negated_terms(parsed.ast)
+        date_filters = extract_date_filters(parsed.ast)
+        owner_filter = extract_owner_filters(parsed.ast)
+
         # Handle filter-only search (empty semantic query)
         if not parsed.text.strip():
             return self._filter_only_search(
-                user_email, limit, offset, combined_filters, include_summary
+                user_email, limit, offset, combined_filters, include_summary,
+                negated_terms=negated_terms,
+                date_filters=date_filters,
+                owner_filter=owner_filter,
             )
 
         if search_mode == "keyword":
             return self._keyword_search(
-                parsed.text, user_email, limit, offset, include_summary
+                parsed.text, user_email, limit, offset, include_summary,
+                negated_terms=negated_terms,
+                date_filters=date_filters,
+                owner_filter=owner_filter,
             )
 
         if search_mode == "hybrid":
             return self._hybrid_search(
-                parsed.text, user_email, limit, offset, combined_filters, include_summary
+                parsed.text, user_email, limit, offset, combined_filters, include_summary,
+                negated_terms=negated_terms,
+                date_filters=date_filters,
+                owner_filter=owner_filter,
             )
 
         # Default: pure vector search (search_mode == "vector")
         return self._vector_search(
-            parsed.text, user_email, limit, offset, combined_filters, include_summary
+            parsed.text, user_email, limit, offset, combined_filters, include_summary,
+            negated_terms=negated_terms,
+            date_filters=date_filters,
+            owner_filter=owner_filter,
         )
 
     # ------------------------------------------------------------------
@@ -230,6 +255,9 @@ class Searcher:
         offset: int,
         combined_filters: dict[str, str],
         include_summary: bool,
+        negated_terms: Optional[list[str]] = None,
+        date_filters: Optional[dict[str, str]] = None,
+        owner_filter: Optional[dict[str, str]] = None,
     ) -> list[SearchResult]:
         """Pure vector (cosine) search — original implementation."""
         query_embedding = self.embedding_service.model.encode(
@@ -246,7 +274,10 @@ class Searcher:
         )
 
         return self._process_results(
-            vector_results, user_email, limit, offset, include_summary
+            vector_results, user_email, limit, offset, include_summary,
+            negated_terms=negated_terms,
+            date_filters=date_filters,
+            owner_filter=owner_filter,
         )
 
     def _keyword_search(
@@ -256,6 +287,9 @@ class Searcher:
         limit: int,
         offset: int,
         include_summary: bool,
+        negated_terms: Optional[list[str]] = None,
+        date_filters: Optional[dict[str, str]] = None,
+        owner_filter: Optional[dict[str, str]] = None,
     ) -> list[SearchResult]:
         """Pure BM25 keyword search."""
         idx = self._get_bm25_index()
@@ -265,7 +299,10 @@ class Searcher:
         scored = _normalise_scores(raw, score_key="bm25_score")
 
         return self._process_results(
-            scored, user_email, limit, offset, include_summary
+            scored, user_email, limit, offset, include_summary,
+            negated_terms=negated_terms,
+            date_filters=date_filters,
+            owner_filter=owner_filter,
         )
 
     def _hybrid_search(
@@ -276,6 +313,9 @@ class Searcher:
         offset: int,
         combined_filters: dict[str, str],
         include_summary: bool,
+        negated_terms: Optional[list[str]] = None,
+        date_filters: Optional[dict[str, str]] = None,
+        owner_filter: Optional[dict[str, str]] = None,
     ) -> list[SearchResult]:
         """BM25 + vector search fused with RRF, permission filter applied after."""
         fetch_n = (limit + offset) * _FETCH_MULTIPLIER
@@ -304,7 +344,10 @@ class Searcher:
 
         # Permission filter runs on the merged list (not per-sub-index)
         return self._process_results(
-            normalised, user_email, limit, offset, include_summary
+            normalised, user_email, limit, offset, include_summary,
+            negated_terms=negated_terms,
+            date_filters=date_filters,
+            owner_filter=owner_filter,
         )
 
     # ------------------------------------------------------------------
@@ -318,12 +361,25 @@ class Searcher:
         limit: int,
         offset: int,
         include_summary: bool,
+        negated_terms: Optional[list[str]] = None,
+        date_filters: Optional[dict[str, str]] = None,
+        owner_filter: Optional[dict[str, str]] = None,
     ) -> list[SearchResult]:
-        """Apply permission filter, offset, and metadata enrichment.
+        """Apply permission filter, AST post-filters, offset, and metadata enrichment.
 
         Accepts candidates with either a pre-computed ``score`` key or a
         ``distance`` key (legacy vector path).  If ``score`` is present it is
         used directly; otherwise ``distance_to_score(distance)`` is used.
+
+        Post-retrieval filters applied (in order after permission check):
+            negated_terms:  exclude documents whose name/path/summary contain
+                            any of the listed terms (case-insensitive).
+            date_filters:   exclude documents outside created_after /
+                            created_before / modified_after / modified_before
+                            date bounds (ISO 8601 date strings).
+            owner_filter:   include only documents where at least one
+                            permission entry has an email_address matching the
+                            owner/author filter value (substring match).
         """
         results: list[SearchResult] = []
         user_domain = extract_user_domain(user_email)
@@ -347,6 +403,26 @@ class Searcher:
             permissions = file_data.get("permissions", [])
             if not can_access_file(user_email, user_domain, permissions):
                 continue
+
+            # --- Negation filter ---
+            if negated_terms:
+                name = (file_data.get("name") or "").lower()
+                path = (file_data.get("path") or "").lower()
+                summary = (file_data.get("summary") or "").lower()
+                doc_text = f"{name} {path} {summary}"
+                if any(t in doc_text for t in negated_terms):
+                    continue
+
+            # --- Date filter ---
+            if date_filters:
+                if not _passes_date_filter(file_data, date_filters):
+                    continue
+
+            # --- Owner/author filter ---
+            if owner_filter:
+                wanted = owner_filter.get("owner") or owner_filter.get("author")
+                if wanted and not _has_permission_match(permissions, wanted):
+                    continue
 
             # Handle offset - skip first N valid results
             if skipped < offset:
@@ -378,6 +454,9 @@ class Searcher:
         offset: int,
         filters: dict[str, str],
         include_summary: bool,
+        negated_terms: Optional[list[str]] = None,
+        date_filters: Optional[dict[str, str]] = None,
+        owner_filter: Optional[dict[str, str]] = None,
     ) -> list[SearchResult]:
         """Handle search with only filters (no semantic query).
 
@@ -394,9 +473,12 @@ class Searcher:
             where=where,
         )
 
-        # Process with permission filtering
+        # Process with permission and AST post-filtering
         results = self._process_results(
-            vector_results, user_email, limit, offset, include_summary
+            vector_results, user_email, limit, offset, include_summary,
+            negated_terms=negated_terms,
+            date_filters=date_filters,
+            owner_filter=owner_filter,
         )
 
         # For filter-only, set score to 1.0 (all equally relevant)
@@ -440,6 +522,73 @@ class Searcher:
 # ------------------------------------------------------------------
 # Module-level helpers (pure functions — easy to test in isolation)
 # ------------------------------------------------------------------
+
+def _parse_iso_date(date_str: str) -> Optional[datetime]:
+    """Parse an ISO 8601 date string to a timezone-aware datetime.
+
+    Accepts both date-only (``2025-01-01``) and full datetime strings.
+    Returns None on parse failure (graceful degradation).
+    """
+    try:
+        dt = datetime.fromisoformat(date_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        logger.warning("searcher: could not parse date filter value %r; skipping", date_str)
+        return None
+
+
+def _passes_date_filter(file_data: dict, date_filters: dict[str, str]) -> bool:
+    """Return True if the file satisfies all date filter constraints.
+
+    Supported keys: created_after, created_before, modified_after, modified_before.
+    An unparseable date value is ignored (treated as no constraint).
+    A missing file timestamp is treated as passing the filter (no data = no exclusion).
+    """
+    created: Optional[datetime] = file_data.get("created_time")
+    modified: Optional[datetime] = file_data.get("modified_time")
+
+    # Ensure timestamps are timezone-aware for comparison
+    if created is not None and created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if modified is not None and modified.tzinfo is None:
+        modified = modified.replace(tzinfo=timezone.utc)
+
+    for field, value in date_filters.items():
+        threshold = _parse_iso_date(value)
+        if threshold is None:
+            continue  # Bad value — skip constraint
+
+        if field == "created_after":
+            if created is not None and created < threshold:
+                return False
+        elif field == "created_before":
+            if created is not None and created > threshold:
+                return False
+        elif field == "modified_after":
+            if modified is not None and modified < threshold:
+                return False
+        elif field == "modified_before":
+            if modified is not None and modified > threshold:
+                return False
+
+    return True
+
+
+def _has_permission_match(permissions: list[dict], wanted: str) -> bool:
+    """Return True if any permission entry's email_address contains ``wanted``.
+
+    Case-insensitive substring match so ``owner:alice`` matches
+    ``alice@example.com``.
+    """
+    wanted_lower = wanted.lower()
+    for perm in permissions:
+        email = (perm.get("email_address") or "").lower()
+        if email and wanted_lower in email:
+            return True
+    return False
+
 
 def _rrf_merge(
     vector_results: list[dict],

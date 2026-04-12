@@ -132,6 +132,8 @@ class ProcessingStatus(Base):
     embedding_status: Mapped[str] = mapped_column(String(16), default="pending")
     embedding_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     embedding_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # SHA256 of sorted permission set — triggers re-embed when permissions change
+    perm_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     # Persisted extracted text (avoids re-extraction on --retry-summaries)
     extracted_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

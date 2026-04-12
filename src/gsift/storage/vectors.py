@@ -235,6 +235,41 @@ class ChromaVectorStore:
                 )
         return formatted
 
+    def get_metadata(self, file_id: str) -> Optional[dict]:
+        """Return stored metadata for a single document, or None if not found.
+
+        Args:
+            file_id: The Google Drive file ID.
+
+        Returns:
+            Metadata dict, or None if the document is not in the collection.
+        """
+        result = self.collection.get(ids=[file_id], include=["metadatas"])
+        if result["ids"]:
+            return result["metadatas"][0] if result["metadatas"] else {}
+        return None
+
+    def update_metadata(self, file_id: str, metadata_updates: dict) -> None:
+        """Merge metadata updates into an existing document without re-embedding.
+
+        Reads current metadata, merges ``metadata_updates`` on top, then
+        writes back using ChromaDB ``update()``.  No-op when the document
+        does not exist (e.g. the collection was rebuilt from scratch and
+        the caller is iterating stale IDs).
+
+        Args:
+            file_id: The Google Drive file ID of the document to update.
+            metadata_updates: Keys/values to merge into existing metadata.
+        """
+        current = self.get_metadata(file_id)
+        if current is None:
+            return
+        merged = {**current, **metadata_updates}
+        self.collection.update(
+            ids=[file_id],
+            metadatas=[merged],
+        )
+
     def delete(self, file_id: str) -> None:
         """Remove embedding by file ID.
 

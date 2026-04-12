@@ -7,7 +7,11 @@ from typing import Optional
 
 from gsift.embedding import EmbeddingService
 from gsift.search.bm25_index import BM25Index
-from gsift.search.permission_filter import can_access_file, extract_user_domain
+from gsift.search.permission_filter import (
+    can_access_file,
+    extract_user_domain,
+)
+
 from gsift.search.query_parser import (
     extract_date_filters,
     extract_negated_terms,
@@ -265,7 +269,9 @@ class Searcher:
             convert_to_numpy=True,
         ).tolist()
 
-        where = self._build_where_clause(combined_filters)
+        filter_where = self._build_where_clause(combined_filters)
+        perm_where = self._build_permission_where(user_email)
+        where = self._and_where(filter_where, perm_where)
 
         vector_results = self.vector_store.query(
             embedding=query_embedding,
@@ -291,7 +297,14 @@ class Searcher:
         date_filters: Optional[dict[str, str]] = None,
         owner_filter: Optional[dict[str, str]] = None,
     ) -> list[SearchResult]:
-        """Pure BM25 keyword search."""
+        """Pure BM25 keyword search.
+
+        NOTE (M2.3): BM25 operates on an in-memory index with no ChromaDB
+        interaction, so the permission where-clause pre-filter does NOT apply
+        here.  Permission enforcement falls through to the SQLite post-check
+        in ``_process_results()``.  This is a documented asymmetry — do not
+        silently remove the post-check from this path.
+        """
         idx = self._get_bm25_index()
         raw = idx.search(text, n_results=(limit + offset) * _FETCH_MULTIPLIER)
 
@@ -325,7 +338,9 @@ class Searcher:
             text,
             convert_to_numpy=True,
         ).tolist()
-        where = self._build_where_clause(combined_filters)
+        filter_where = self._build_where_clause(combined_filters)
+        perm_where = self._build_permission_where(user_email)
+        where = self._and_where(filter_where, perm_where)
         vector_results = self.vector_store.query(
             embedding=query_embedding,
             n_results=fetch_n,
@@ -384,6 +399,21 @@ class Searcher:
         results: list[SearchResult] = []
         user_domain = extract_user_domain(user_email)
         skipped = 0  # Track skipped results for offset
+
+        # Observability: count candidates that lack permission metadata.
+        # These slipped past the ChromaDB pre-filter (edge case: partial
+        # migration or documents embedded before M2.3).  The SQLite post-check
+        # below remains authoritative regardless, but we emit a structured
+        # warning so operators know to run `gsift embed --migrate-permissions`.
+        unmigrated = sum(
+            1 for c in candidates
+            if "perm_metadata_version" not in (c.get("metadata") or {})
+        )
+        if unmigrated:
+            logger.warning(
+                "permission_prefilter_skipped",
+                extra={"reason": "unmigrated_docs", "count": unmigrated},
+            )
 
         for item in candidates:
             file_id = item["file_id"]
@@ -517,6 +547,53 @@ class Searcher:
             return conditions[0]
 
         return {"$and": conditions}
+
+    def _build_permission_where(self, user_email: str) -> dict:
+        """Build a ChromaDB ``$or`` clause for permission pre-filtering.
+
+        Only migrated documents (those with ``perm_metadata_version`` set at
+        embed time) are reliably matched.  Un-migrated docs lack
+        ``allowed_everyone`` / ``allowed_domains`` / ``allowed_users`` and are
+        excluded by ChromaDB (fail-closed / secure).
+
+        The caller MUST retain the SQLite ``can_access_file()`` post-check as
+        defence-in-depth until all docs have been migrated with
+        ``gsift embed --migrate-permissions``.
+
+        Args:
+            user_email: Authenticated user's lower-cased email address.
+
+        Returns:
+            ChromaDB ``$or`` clause dict.
+        """
+        user_email_lower = user_email.lower()
+        user_domain = extract_user_domain(user_email)
+
+        conditions: list[dict] = [
+            {"allowed_everyone": {"$eq": True}},
+            {"allowed_users": {"$contains": f",{user_email_lower},"}},
+        ]
+        if user_domain:
+            conditions.append(
+                {"allowed_domains": {"$contains": f",{user_domain.lower()},"}}
+            )
+
+        return {"$or": conditions}
+
+    @staticmethod
+    def _and_where(
+        a: Optional[dict], b: Optional[dict]
+    ) -> Optional[dict]:
+        """Combine two ChromaDB where clauses with ``$and``.
+
+        Returns ``None`` when both inputs are ``None``; returns the non-None
+        clause when only one is provided; otherwise wraps both in ``$and``.
+        """
+        if a is None:
+            return b
+        if b is None:
+            return a
+        return {"$and": [a, b]}
 
 
 # ------------------------------------------------------------------

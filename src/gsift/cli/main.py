@@ -809,10 +809,26 @@ def process(
 
                 # Generate embedding if --embed flag is set
                 if embed and embedder and vector_store:
-                    # Get existing hash for change detection
+                    from gsift.search.permission_filter import (
+                        build_permission_metadata,
+                        compute_perm_hash,
+                    )
+                    # Fetch permissions for this file to attach to the vector.
+                    _fdata = metadata_store.get_file_with_permissions(file.file_id)
+                    _perms = _fdata.get("permissions", []) if _fdata else []
+                    perm_meta = build_permission_metadata(_perms)
+                    new_perm_hash = compute_perm_hash(_perms)
+
+                    # Get existing hashes for change detection.
                     existing_hash = None
+                    existing_perm_hash = None
                     if file.processing_status:
                         existing_hash = file.processing_status.embedding_hash
+                        existing_perm_hash = file.processing_status.perm_hash
+
+                    # Permission change → force re-embed even if content is unchanged.
+                    if new_perm_hash != existing_perm_hash:
+                        existing_hash = None
 
                     embed_result = embedder.embed_one(
                         file_id=file.file_id,
@@ -826,15 +842,26 @@ def process(
                         vector_store.add(
                             file_id=file.file_id,
                             embedding=embed_result.embedding,
-                            metadata={"path": file.path or "", "name": file.name},
+                            metadata={
+                                "path": file.path or "",
+                                "name": file.name,
+                                **perm_meta,
+                            },
                         )
                         metadata_store.update_embedding_status(
                             file.file_id,
                             embedding_status="completed",
                             embedding_hash=embed_result.content_hash,
+                            perm_hash=new_perm_hash,
                         )
                         stats["embedded"] += 1
                     elif embed_result.error and "unchanged" in embed_result.error.lower():
+                        if new_perm_hash != existing_perm_hash:
+                            vector_store.update_metadata(file.file_id, perm_meta)
+                            metadata_store.update_embedding_status(
+                                file.file_id,
+                                perm_hash=new_perm_hash,
+                            )
                         stats["skipped"] += 1
                         if verbose:
                             logger.info(f"Skipped (unchanged): {file.name}")
@@ -898,6 +925,17 @@ def process(
 
                     # Also embed if requested
                     if embed and embedder and vector_store:
+                        from gsift.search.permission_filter import (
+                            build_permission_metadata,
+                            compute_perm_hash,
+                        )
+                        _fdata2 = metadata_store.get_file_with_permissions(
+                            file.file_id
+                        )
+                        _perms2 = _fdata2.get("permissions", []) if _fdata2 else []
+                        perm_meta2 = build_permission_metadata(_perms2)
+                        new_perm_hash2 = compute_perm_hash(_perms2)
+
                         embed_result = embedder.embed_one(
                             file_id=file.file_id,
                             path=file.path or "",
@@ -908,12 +946,17 @@ def process(
                             vector_store.add(
                                 file_id=file.file_id,
                                 embedding=embed_result.embedding,
-                                metadata={"path": file.path or "", "name": file.name},
+                                metadata={
+                                    "path": file.path or "",
+                                    "name": file.name,
+                                    **perm_meta2,
+                                },
                             )
                             metadata_store.update_embedding_status(
                                 file.file_id,
                                 embedding_status="completed",
                                 embedding_hash=embed_result.content_hash,
+                                perm_hash=new_perm_hash2,
                             )
                             stats["embedded"] += 1
                 else:
@@ -991,11 +1034,22 @@ def embed(
     file_id: Optional[str] = typer.Option(
         None, "--file-id", help="Embed specific file by ID"
     ),
+    migrate_permissions: bool = typer.Option(
+        False,
+        "--migrate-permissions",
+        help=(
+            "Backfill permission metadata for all already-embedded documents "
+            "without re-running the embedding model.  Run this once after "
+            "upgrading to M2.3 to enable the ChromaDB permission pre-filter."
+        ),
+    ),
 ) -> None:
     """Generate embeddings for summarized files.
 
     Embeds files that have summaries but haven't been embedded yet.
     Use --force to re-embed everything regardless of hash.
+    Use --migrate-permissions to backfill permission metadata on existing
+    embedded documents (required once after upgrading to M2.3).
     """
     import logging
 
@@ -1063,6 +1117,75 @@ def embed(
             # Validate dimensions before processing
             vector_store.validate_dimensions(embedder.dimensions)
 
+            from gsift.search.permission_filter import (
+                build_permission_metadata,
+                compute_perm_hash,
+            )
+
+            # ------------------------------------------------------------------
+            # --migrate-permissions: backfill permission metadata on embedded docs
+            # without re-running the embedding model.
+            # ------------------------------------------------------------------
+            if migrate_permissions:
+                embedded_files = metadata_store.get_embedded_files()
+                mig_stats = {"updated": 0, "skipped": 0, "failed": 0}
+
+                for mfile in embedded_files:
+                    if verbose:
+                        logger.info(f"Migrating permissions: {mfile.name}")
+                    try:
+                        perm_list = [
+                            {
+                                "type": p.type,
+                                "email_address": p.email_address,
+                                "domain": p.domain,
+                                "role": p.role,
+                            }
+                            for p in mfile.permissions
+                        ]
+                        perm_meta = build_permission_metadata(perm_list)
+                        new_perm_hash = compute_perm_hash(perm_list)
+
+                        # update_metadata merges into existing ChromaDB doc (no
+                        # re-embedding); no-op when doc is absent from the store.
+                        vector_store.update_metadata(mfile.file_id, perm_meta)
+
+                        metadata_store.update_embedding_status(
+                            mfile.file_id,
+                            perm_hash=new_perm_hash,
+                        )
+                        mig_stats["updated"] += 1
+                    except Exception as exc:
+                        mig_stats["failed"] += 1
+                        if verbose:
+                            logger.warning(
+                                f"Permission migration failed for {mfile.name}: {exc}"
+                            )
+
+                if json_output:
+                    typer.echo(json.dumps({
+                        "status": "success" if mig_stats["failed"] == 0 else "partial",
+                        "migrated": mig_stats["updated"],
+                        "failed": mig_stats["failed"],
+                    }, indent=2))
+                elif cron_mode:
+                    typer.echo(
+                        f"embed --migrate-permissions: "
+                        f"{mig_stats['updated']} migrated, "
+                        f"{mig_stats['failed']} errors"
+                    )
+                elif verbose:
+                    typer.echo(
+                        f"Permission migration complete: "
+                        f"{mig_stats['updated']} updated, "
+                        f"{mig_stats['failed']} failed"
+                    )
+                raise typer.Exit(code=0 if mig_stats["failed"] == 0 else 1)
+
+            # ------------------------------------------------------------------
+            # Normal embed path
+            # ------------------------------------------------------------------
+
             # Get files to embed
             file_ids = [file_id] if file_id else None
             files = metadata_store.get_files_for_embedding(
@@ -1087,10 +1210,29 @@ def embed(
                 if verbose:
                     logger.info(f"Embedding: {file.name}")
 
-                # Get existing hash from processing status (for change detection)
+                # Build permission metadata from eagerly loaded permissions.
+                perm_list = [
+                    {
+                        "type": p.type,
+                        "email_address": p.email_address,
+                        "domain": p.domain,
+                        "role": p.role,
+                    }
+                    for p in file.permissions
+                ]
+                perm_meta = build_permission_metadata(perm_list)
+                new_perm_hash = compute_perm_hash(perm_list)
+
+                # Get existing hashes from processing status for change detection.
                 existing_hash = None
+                existing_perm_hash = None
                 if not force and file.processing_status:
                     existing_hash = file.processing_status.embedding_hash
+                    existing_perm_hash = file.processing_status.perm_hash
+
+                # Permission change → force re-embed even if content is unchanged.
+                if new_perm_hash != existing_perm_hash:
+                    existing_hash = None
 
                 embed_result = embedder.embed_one(
                     file_id=file.file_id,
@@ -1104,17 +1246,30 @@ def embed(
                     vector_store.add(
                         file_id=file.file_id,
                         embedding=embed_result.embedding,
-                        metadata={"path": file.path or "", "name": file.name},
+                        metadata={
+                            "path": file.path or "",
+                            "name": file.name,
+                            **perm_meta,
+                        },
                     )
                     metadata_store.update_embedding_status(
                         file.file_id,
                         embedding_status="completed",
                         embedding_hash=embed_result.content_hash,
+                        perm_hash=new_perm_hash,
                     )
                     stats["embedded"] += 1
                     if verbose:
                         logger.info(f"Embedded: {file.name}")
                 elif embed_result.error and "unchanged" in embed_result.error.lower():
+                    # Content unchanged but permissions may have changed — update
+                    # metadata in ChromaDB and store the new perm_hash.
+                    if new_perm_hash != existing_perm_hash:
+                        vector_store.update_metadata(file.file_id, perm_meta)
+                        metadata_store.update_embedding_status(
+                            file.file_id,
+                            perm_hash=new_perm_hash,
+                        )
                     stats["skipped"] += 1
                     if verbose:
                         logger.info(f"Skipped (unchanged): {file.name}")

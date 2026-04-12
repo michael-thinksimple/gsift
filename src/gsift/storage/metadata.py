@@ -77,6 +77,7 @@ class SQLiteMetadataStore:
         migrations = [
             "ALTER TABLE processing_status ADD COLUMN extracted_text TEXT",
             "ALTER TABLE processing_status ADD COLUMN extracted_at DATETIME",
+            "ALTER TABLE processing_status ADD COLUMN perm_hash VARCHAR(64)",
         ]
         with self.engine.connect() as conn:
             for sql in migrations:
@@ -440,7 +441,8 @@ class SQLiteMetadataStore:
         """
         with Session(self.engine) as session:
             query = session.query(File).options(
-                joinedload(File.processing_status)
+                joinedload(File.processing_status),
+                joinedload(File.permissions),
             ).outerjoin(ProcessingStatus)
 
             # Filter to specific file IDs if provided
@@ -478,6 +480,7 @@ class SQLiteMetadataStore:
         embedding_status: Optional[str] = None,
         embedding_error: Optional[str] = None,
         embedding_hash: Optional[str] = None,
+        perm_hash: Optional[str] = None,
     ) -> None:
         """Update embedding status for a file.
 
@@ -485,7 +488,9 @@ class SQLiteMetadataStore:
             file_id: The Google Drive file ID.
             embedding_status: New status (pending/completed/failed).
             embedding_error: Error message if failed.
-            embedding_hash: SHA256 hash of embedded content.
+            embedding_hash: SHA256 hash of embedded content (path+name+summary).
+            perm_hash: SHA256 hash of permission set; stored to detect ACL changes
+                that require re-embedding even when content is unchanged.
         """
         with Session(self.engine) as session:
             # Get or create ProcessingStatus
@@ -500,8 +505,32 @@ class SQLiteMetadataStore:
                 status.embedding_error = embedding_error
             if embedding_hash:
                 status.embedding_hash = embedding_hash
+            if perm_hash:
+                status.perm_hash = perm_hash
 
             session.commit()
+
+    def get_embedded_files(self) -> List[File]:
+        """Return all files whose embedding is complete.
+
+        Used by ``gsift embed --migrate-permissions`` to backfill permission
+        metadata on existing ChromaDB documents without re-running the LLM.
+
+        Returns:
+            List of File objects with eagerly loaded ``processing_status``
+            and ``permissions`` relationships.
+        """
+        with Session(self.engine) as session:
+            return (
+                session.query(File)
+                .options(
+                    joinedload(File.processing_status),
+                    joinedload(File.permissions),
+                )
+                .join(ProcessingStatus)
+                .filter(ProcessingStatus.embedding_status == "completed")
+                .all()
+            )
 
     def get_status_stats(self) -> dict:
         """Get aggregated index statistics for status command.

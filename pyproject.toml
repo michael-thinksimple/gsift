@@ -37,6 +37,7 @@ dependencies = [
     "pydub>=0.25.0",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0.40",
+    "rank-bm25>=0.2.2",
     "sentence-transformers>=5.2.0",
     "tenacity>=8.0.0",
     "typer>=0.21.0",

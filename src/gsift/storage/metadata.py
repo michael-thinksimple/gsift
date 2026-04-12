@@ -591,6 +591,38 @@ class SQLiteMetadataStore:
                 "last_process_time": last_processed.isoformat() if last_processed else None,
             }
 
+    def get_corpus_texts(self) -> list[tuple[str, str]]:
+        """Get (file_id, text) pairs for building the BM25 index.
+
+        Returns every file that has extracted_text or a summary, concatenating
+        both fields so that keyword queries can match either source.
+
+        Returns:
+            List of (file_id, document_text) tuples.  Only files with at least
+            one non-empty text source are included.
+        """
+        with Session(self.engine) as session:
+            stmt = (
+                select(File.file_id, ProcessingStatus.extracted_text, File.summary)
+                .outerjoin(ProcessingStatus, File.file_id == ProcessingStatus.file_id)
+                .where(
+                    (ProcessingStatus.extracted_text.isnot(None))
+                    | (File.summary.isnot(None))
+                )
+            )
+            rows = session.execute(stmt).all()
+
+        corpus: list[tuple[str, str]] = []
+        for file_id, extracted_text, summary in rows:
+            parts = []
+            if extracted_text:
+                parts.append(extracted_text)
+            if summary:
+                parts.append(summary)
+            if parts:
+                corpus.append((file_id, "\n".join(parts)))
+        return corpus
+
     def close(self) -> None:
         """Clean up resources (dispose of engine).
 

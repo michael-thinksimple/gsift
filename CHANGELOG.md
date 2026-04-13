@@ -4,6 +4,13 @@ All notable changes to gsift are documented here.
 
 ## Phase 3 — Launch Readiness & First Users
 
+### SIF-36 — Embedding Pre-warm & Graceful Shutdown
+- **Embedding pre-warm**: `startup()` eagerly loads the SentenceTransformer model
+  so the first query doesn't pay the cold-load penalty; failure is non-fatal
+- **Graceful shutdown**: `timeout_graceful_shutdown=8` on both `uvicorn.run()`
+  calls ensures in-flight requests drain before the process exits
+- **Shutdown handler**: logs a clean "shutting down" message on SIGTERM
+
 ### M3.5 — Documentation
 - Rewrote README: Docker quickstart, API key setup, MCP setup, full admin
   endpoint table, env var reference table, `gsift init` / `--copy-url` tips

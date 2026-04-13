@@ -222,10 +222,10 @@ def create_app(
     async def health():
         """Health check endpoint.
 
-        Returns 200 with status='ok' when ready, or 200 with status='degraded'
-        and an error description when startup failed.  Always returns 200 so
-        that container healthchecks can distinguish 'still starting' from
-        'crashed'; callers should inspect the 'status' field.
+        Returns 200 with status='ok' when ready, or 503 with status='degraded'
+        and an error description when startup failed.  Callers should inspect
+        the 'status' field; container healthchecks can use the HTTP status code
+        to distinguish healthy from degraded.
         """
         err = getattr(app.state, "init_error", None)
         if err:
@@ -383,64 +383,78 @@ def create_app(
 
         def _process_upload_bg():
             """Run extraction → summarisation → embedding in background thread."""
+            import logging as _logging
             from gsift.extraction import LocalExtractor
             from gsift.extraction.summarizer import create_summarizer
 
-            extractor = LocalExtractor()
-            if not extractor.can_extract(content_type):
-                return  # Nothing to extract; file is stored, status stays pending.
+            try:
+                extractor = LocalExtractor()
+                if not extractor.can_extract(content_type):
+                    _metadata_store.update_processing_status(
+                        file_id, extraction_status="not_extractable"
+                    )
+                    return
 
-            extraction = extractor.extract(file_id, content_type, dest)
-            if not extraction.success:
+                extraction = extractor.extract(file_id, content_type, dest)
+                if not extraction.success:
+                    _metadata_store.update_processing_status(
+                        file_id,
+                        extraction_status="failed",
+                        extraction_error=extraction.error,
+                    )
+                    return
+
+                _metadata_store.update_processing_status(
+                    file_id, extraction_status="completed", summary_status="pending",
+                )
+
+                summarizer = create_summarizer(profile_config.llm)
+                summary_result = summarizer.summarize(file_id, extraction.content)
+                if not summary_result.success:
+                    _metadata_store.update_processing_status(
+                        file_id,
+                        summary_status="failed",
+                        summary_error=summary_result.error,
+                    )
+                    return
+
+                _metadata_store.update_processing_status(
+                    file_id,
+                    summary_status="completed",
+                    summary=summary_result.summary,
+                )
+
+                embed_result = _searcher.embedding_service.embed_one(
+                    file_id=file_id,
+                    path=f"/uploads/{safe_name}",
+                    name=safe_name,
+                    summary=summary_result.summary,
+                )
+                if embed_result.success:
+                    _searcher.vector_store.add(
+                        file_id=file_id,
+                        embedding=embed_result.embedding,
+                        metadata={"path": f"/uploads/{safe_name}", "name": safe_name},
+                    )
+                    _metadata_store.update_embedding_status(
+                        file_id,
+                        embedding_status="completed",
+                        embedding_hash=embed_result.content_hash,
+                    )
+                else:
+                    _metadata_store.update_embedding_status(
+                        file_id,
+                        embedding_status="failed",
+                        embedding_error=embed_result.error,
+                    )
+            except Exception as exc:
+                _logging.getLogger("gsift.server").error(
+                    "Upload pipeline failed for %s: %s", file_id, exc
+                )
                 _metadata_store.update_processing_status(
                     file_id,
                     extraction_status="failed",
-                    extraction_error=extraction.error,
-                )
-                return
-
-            _metadata_store.update_processing_status(
-                file_id, extraction_status="completed", summary_status="pending",
-            )
-
-            summarizer = create_summarizer(profile_config.llm)
-            summary_result = summarizer.summarize(file_id, extraction.content)
-            if not summary_result.success:
-                _metadata_store.update_processing_status(
-                    file_id,
-                    summary_status="failed",
-                    summary_error=summary_result.error,
-                )
-                return
-
-            _metadata_store.update_processing_status(
-                file_id,
-                summary_status="completed",
-                summary=summary_result.summary,
-            )
-
-            embed_result = _searcher.embedding_service.embed_one(
-                file_id=file_id,
-                path=f"/uploads/{safe_name}",
-                name=safe_name,
-                summary=summary_result.summary,
-            )
-            if embed_result.success:
-                _searcher.vector_store.add(
-                    file_id=file_id,
-                    embedding=embed_result.embedding,
-                    metadata={"path": f"/uploads/{safe_name}", "name": safe_name},
-                )
-                _metadata_store.update_embedding_status(
-                    file_id,
-                    embedding_status="completed",
-                    embedding_hash=embed_result.content_hash,
-                )
-            else:
-                _metadata_store.update_embedding_status(
-                    file_id,
-                    embedding_status="failed",
-                    embedding_error=embed_result.error,
+                    extraction_error=f"Unexpected error: {exc}",
                 )
 
         background_tasks.add_task(_process_upload_bg)

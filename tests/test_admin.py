@@ -79,7 +79,6 @@ def admin_client(tmp_path: Path, store: SQLiteMetadataStore, monkeypatch):
     # Inject state directly.
     app.state.metadata_store = store
     app.state._started_at = datetime(2026, 4, 13, 0, 0, 0)
-    app.state._jobs = {}
 
     mock_searcher = MagicMock()
     mock_searcher.vector_store.collection.count.return_value = 42
@@ -105,7 +104,6 @@ def no_auth_config_client(tmp_path: Path, store: SQLiteMetadataStore, monkeypatc
 
     app.state.metadata_store = store
     app.state._started_at = datetime(2026, 4, 13, 0, 0, 0)
-    app.state._jobs = {}
     mock_searcher = MagicMock()
     mock_searcher.vector_store.collection.count.return_value = 0
     app.state.searcher = mock_searcher

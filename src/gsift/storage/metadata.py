@@ -171,7 +171,7 @@ class SQLiteMetadataStore:
         if row is None:
             return None
         return {
-            "id": row[0],
+            "job_id": row[0],
             "job_type": row[1],
             "status": row[2],
             "error": row[3],

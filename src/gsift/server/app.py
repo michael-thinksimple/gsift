@@ -492,6 +492,8 @@ def create_app(
         }
         if any(v == "failed" for v in stages.values()):
             overall = "failed"
+        elif stages.get("extraction") == "not_extractable":
+            overall = "done"  # file stored, pipeline complete (nothing to extract)
         elif all(v == "completed" for v in stages.values()):
             overall = "done"
         else:

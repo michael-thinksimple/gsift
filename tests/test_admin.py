@@ -365,3 +365,62 @@ class TestAdminClearError:
         assert ps.extraction_status == "completed"
         assert ps.embedding_status == "pending"
         assert ps.embedding_error is None
+
+
+# ---------------------------------------------------------------------------
+# GET /documents/{file_id}/status
+# ---------------------------------------------------------------------------
+
+class TestUploadStatus:
+    """Tests for the upload status polling endpoint."""
+
+    def test_not_extractable_returns_done(self, admin_client, store):
+        """Image/video uploads with extraction_status='not_extractable' must
+        report overall status='done' — not 'processing' — so clients don't poll forever."""
+        _seed_file(store, "img001", "photo.png")
+        store.update_processing_status("img001", extraction_status="not_extractable")
+
+        resp = admin_client.get("/documents/img001/status",
+                                headers={"Authorization": f"Bearer {SEARCH_KEY}"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "done"
+        assert body["stages"]["extraction"] == "not_extractable"
+
+    def test_all_completed_returns_done(self, admin_client, store):
+        """When all stages are completed the overall status is 'done'."""
+        _seed_file(store, "pdf001", "doc.pdf")
+        store.update_processing_status("pdf001", extraction_status="completed")
+        store.update_processing_status("pdf001", summary_status="completed")
+        store.update_embedding_status("pdf001", embedding_status="completed")
+
+        resp = admin_client.get("/documents/pdf001/status",
+                                headers={"Authorization": f"Bearer {SEARCH_KEY}"})
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "done"
+
+    def test_failed_stage_returns_failed(self, admin_client, store):
+        """Any failed stage makes the overall status 'failed'."""
+        _seed_file(store, "pdf002", "broken.pdf")
+        store.update_processing_status("pdf002", extraction_status="failed",
+                                       extraction_error="corrupt file")
+
+        resp = admin_client.get("/documents/pdf002/status",
+                                headers={"Authorization": f"Bearer {SEARCH_KEY}"})
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "failed"
+
+    def test_pending_returns_processing(self, admin_client, store):
+        """A freshly seeded file with no stage progress returns 'processing'."""
+        _seed_file(store, "pdf003", "new.pdf")
+
+        resp = admin_client.get("/documents/pdf003/status",
+                                headers={"Authorization": f"Bearer {SEARCH_KEY}"})
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "processing"
+
+    def test_unknown_file_returns_404(self, admin_client):
+        """A file_id with no processing record returns 404."""
+        resp = admin_client.get("/documents/no-such-file/status",
+                                headers={"Authorization": f"Bearer {SEARCH_KEY}"})
+        assert resp.status_code == 404

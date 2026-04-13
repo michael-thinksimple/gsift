@@ -8,6 +8,7 @@ This module provides the main Typer CLI application with:
 """
 
 import json
+import os
 import sys
 from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
@@ -3487,24 +3488,30 @@ def serve(
     if profile_config.oauth_client_secret:
         client_secrets_path = Path(profile_config.oauth_client_secret)
 
-    oauth = OAuthManager(profile_name, client_secrets_path)
-    if not oauth.is_authenticated:
-        error = GsiftError(
-            code="AUTH_REQUIRED",
-            message="Authentication required to run server",
-            details={"hint": "Run 'gsift auth login' first"},
-        )
-        typer.echo(format_error(error, json_output), err=True)
-        raise typer.Exit(code=1)
+    user_email = os.environ.get("GSIFT_USER_EMAIL")
 
-    user_email = oauth.get_user_email()
-    if not user_email:
-        error = GsiftError(
-            code="AUTH_ERROR",
-            message="Could not determine user email from credentials",
+    if user_email:
+        import logging as _logging
+        _logging.getLogger("gsift.cli").info(
+            "GSIFT_USER_EMAIL set, skipping OAuth, running as %s", user_email
         )
-        typer.echo(format_error(error, json_output), err=True)
-        raise typer.Exit(code=1)
+    else:
+        oauth = OAuthManager(profile_name, client_secrets_path)
+        if oauth.is_authenticated:
+            user_email = oauth.get_user_email()
+            if not user_email:
+                typer.echo(
+                    "WARNING: OAuth token present but could not determine user email. "
+                    "Set GSIFT_USER_EMAIL to enable permission filtering.",
+                    err=True,
+                )
+        else:
+            typer.echo(
+                "WARNING: No OAuth token and GSIFT_USER_EMAIL not set. "
+                "Server starting in degraded mode: search endpoints will return 503. "
+                "Set GSIFT_USER_EMAIL=user@example.com or run gsift auth login.",
+                err=True,
+            )
 
     # Create and run the app
     try:

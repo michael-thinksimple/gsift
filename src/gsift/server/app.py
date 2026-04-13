@@ -664,7 +664,13 @@ def _do_search(app, q, limit, offset, folder, include_summary, type_filter):
         raise HTTPException(status_code=503, detail="Server not initialized")
 
     if not app.state.user_email:
-        raise HTTPException(status_code=500, detail="Server user_email not configured")
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Search unavailable: server started without a user identity. "
+                "Set GSIFT_USER_EMAIL env var or run gsift auth login and restart."
+            ),
+        )
 
     filters = {}
     if type_filter:

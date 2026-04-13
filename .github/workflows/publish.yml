@@ -9,9 +9,6 @@ jobs:
   build-and-publish:
     name: Build and publish to PyPI
     runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write  # for trusted publishing (OIDC)
 
     steps:
       - uses: actions/checkout@v4

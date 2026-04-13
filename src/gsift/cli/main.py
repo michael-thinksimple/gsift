@@ -601,7 +601,7 @@ def process(
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
-    logger = logging.getLogger("gsift.process")
+    logger = logging.getLogger(__name__)
 
     # Get profile config
     profile_config = config.profiles.get(profile_name)
@@ -792,8 +792,15 @@ def process(
                             extraction_error=result.error,
                         )
                         stats["failed"] += 1
-                        if verbose:
-                            logger.warning(f"Media extraction failed: {result.error}")
+                        logger.error(
+                            "extraction_failed",
+                            extra={
+                                "event": "extraction_failed",
+                                "file_id": file.file_id,
+                                "error": result.error,
+                                "attempt": 1,
+                            },
+                        )
                         continue
 
                     # Store description as summary (media description IS the summary)
@@ -823,8 +830,15 @@ def process(
                             extraction_error=result.error,
                         )
                         stats["failed"] += 1
-                        if verbose:
-                            logger.warning(f"Extraction failed: {result.error}")
+                        logger.error(
+                            "extraction_failed",
+                            extra={
+                                "event": "extraction_failed",
+                                "file_id": file.file_id,
+                                "error": result.error,
+                                "attempt": 1,
+                            },
+                        )
                         continue
 
                     stats["extracted"] += 1
@@ -1129,7 +1143,7 @@ def embed(
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
-    logger = logging.getLogger("gsift.embed")
+    logger = logging.getLogger(__name__)
 
     # Get profile config
     profile_config = config.profiles.get(profile_name)
@@ -3065,6 +3079,7 @@ def serve(
     install: bool = typer.Option(False, "--install", help="Install as systemd user service"),
     uninstall: bool = typer.Option(False, "--uninstall", help="Remove systemd user service"),
     status: bool = typer.Option(False, "--status", help="Show service status"),
+    json_logs: bool = typer.Option(False, "--json-logs", help="Structured JSON log output (one object per line)"),
 ) -> None:
     """Start HTTP server for remote search access.
 
@@ -3230,19 +3245,27 @@ def serve(
     try:
         import uvicorn
 
+        if json_logs:
+            from gsift.core.log_config import configure_json_logging, UVICORN_JSON_LOG_CONFIG
+            configure_json_logging()
+
         server_app = create_app(profile_name=profile_name, user_email=user_email)
 
-        typer.echo(f"Starting gsift server...")
-        typer.echo(f"  Profile: {profile_name}")
-        typer.echo(f"  User: {user_email}")
-        typer.echo(f"  Binding to: http://{bind_host}:{port}")
-        if server_config.api_key:
-            typer.echo(f"  Auth: API key required")
-        typer.echo()
-        typer.echo("API docs: http://{bind_host}:{port}/docs")
-        typer.echo()
+        if not json_logs:
+            typer.echo(f"Starting gsift server...")
+            typer.echo(f"  Profile: {profile_name}")
+            typer.echo(f"  User: {user_email}")
+            typer.echo(f"  Binding to: http://{bind_host}:{port}")
+            if server_config.api_key:
+                typer.echo(f"  Auth: API key required")
+            typer.echo()
+            typer.echo("API docs: http://{bind_host}:{port}/docs")
+            typer.echo()
 
-        uvicorn.run(server_app, host=bind_host, port=port, log_level="info")
+        if json_logs:
+            uvicorn.run(server_app, host=bind_host, port=port, log_level="info", log_config=UVICORN_JSON_LOG_CONFIG)
+        else:
+            uvicorn.run(server_app, host=bind_host, port=port, log_level="info")
 
     except ImportError:
         error = GsiftError(

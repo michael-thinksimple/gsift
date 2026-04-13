@@ -186,8 +186,8 @@ class ServerConfig(BaseModel):
         description="Separate API key for /admin/* routes. None = no auth required.",
     )
     cors_origins: list[str] = Field(
-        default_factory=lambda: ["*"],
-        description="Allowed CORS origins. ['*'] allows all.",
+        default_factory=lambda: ["http://localhost", "http://127.0.0.1"],
+        description="Allowed CORS origins. Defaults to localhost only.",
     )
     host: str = Field(
         default="127.0.0.1",
@@ -328,6 +328,19 @@ def load_config(config_path: Optional[Path] = None) -> GsiftConfig:
     if embedding_model_env:
         for profile in config.profiles.values():
             profile.embedding.model = embedding_model_env
+
+    # Apply GSIFT_API_KEY / GSIFT_ADMIN_API_KEY env var overrides.
+    # Env vars take precedence over config file so secrets can be injected
+    # without writing them to disk (e.g. Docker secrets, CI environments).
+    gsift_api_key_env = os.environ.get("GSIFT_API_KEY")
+    if gsift_api_key_env:
+        for profile in config.profiles.values():
+            profile.server.api_key = gsift_api_key_env
+
+    gsift_admin_key_env = os.environ.get("GSIFT_ADMIN_API_KEY")
+    if gsift_admin_key_env:
+        for profile in config.profiles.values():
+            profile.server.admin_api_key = gsift_admin_key_env
 
     return config
 

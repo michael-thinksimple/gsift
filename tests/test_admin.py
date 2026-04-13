@@ -136,9 +136,10 @@ class TestAdminAuth:
         resp = admin_client.get("/admin/status", headers=auth())
         assert resp.status_code == 200
 
-    def test_no_auth_configured_allows_any_request(self, no_auth_config_client):
+    def test_no_auth_configured_blocks_admin(self, no_auth_config_client):
+        """admin_api_key not configured → admin endpoints return 503."""
         resp = no_auth_config_client.get("/admin/status")
-        assert resp.status_code == 200
+        assert resp.status_code == 503
 
     def test_admin_key_rejected_on_search_endpoint(self, admin_client):
         """Admin key must not grant access to /search (different key space)."""

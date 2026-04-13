@@ -4,9 +4,12 @@ Provides semantic search API with configurable auth, CORS, and binding.
 """
 
 import ipaddress
+import re
 import socket
 from dataclasses import dataclass
 from typing import Optional
+
+_VALID_PROFILE_RE = re.compile(r'^[a-zA-Z0-9_-]+$')
 
 import psutil
 
@@ -67,6 +70,11 @@ def create_app(
     Returns:
         FastAPI application instance
     """
+    if not _VALID_PROFILE_RE.match(profile_name):
+        raise ValueError(
+            f"Invalid profile name: {profile_name!r}. Must match [a-zA-Z0-9_-]+"
+        )
+
     import hashlib
     import mimetypes
     import uuid
@@ -121,9 +129,16 @@ def create_app(
         credentials: Optional[HTTPAuthorizationCredentials] = Security(security),
     ):
         if not server_config.admin_api_key:
-            return
+            # No admin key configured — admin endpoints are inaccessible.
+            # Reject even if api_key is set; admin requires its own key.
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Admin endpoints require admin_api_key to be configured. "
+                    "Set server.admin_api_key in config.yaml or GSIFT_ADMIN_API_KEY env var."
+                ),
+            )
         if not credentials or credentials.credentials != server_config.admin_api_key:
-            from fastapi.responses import Response
             raise HTTPException(
                 status_code=401,
                 detail="Invalid or missing admin API key",
@@ -141,6 +156,20 @@ def create_app(
     @app.on_event("startup")
     async def startup():
         """Initialize search services."""
+        import logging as _logging
+        _log = _logging.getLogger("gsift.server")
+
+        if not server_config.api_key:
+            _log.warning(
+                "api_key is not configured; server accepts unauthenticated requests. "
+                "Set server.api_key in config.yaml or use GSIFT_API_KEY env var."
+            )
+        if not server_config.admin_api_key:
+            _log.warning(
+                "admin_api_key is not configured; admin endpoints are inaccessible. "
+                "Set server.admin_api_key in config.yaml or use GSIFT_ADMIN_API_KEY env var."
+            )
+
         if not profile_config:
             raise RuntimeError(f"Profile '{profile_name}' not found")
 
@@ -274,7 +303,9 @@ def create_app(
         uploads_dir.mkdir(parents=True, exist_ok=True)
 
         file_id = str(uuid.uuid4())
-        safe_name = Path(file.filename).name if file.filename else file_id
+        raw_name = Path(file.filename).name if file.filename else file_id
+        # Strip everything except alphanumerics, dots, hyphens, and underscores.
+        safe_name = re.sub(r'[^a-zA-Z0-9._\-]', '_', raw_name) or file_id
         dest = uploads_dir / f"{file_id}_{safe_name}"
 
         content_bytes = await file.read()

@@ -3080,6 +3080,7 @@ def serve(
     uninstall: bool = typer.Option(False, "--uninstall", help="Remove systemd user service"),
     status: bool = typer.Option(False, "--status", help="Show service status"),
     json_logs: bool = typer.Option(False, "--json-logs", help="Structured JSON log output (one object per line)"),
+    require_api_key: bool = typer.Option(False, "--require-api-key", help="Fail hard if api_key is not configured"),
 ) -> None:
     """Start HTTP server for remote search access.
 
@@ -3202,6 +3203,28 @@ def serve(
         raise typer.Exit(code=1)
 
     server_config = profile_config.server
+
+    # Fail hard if API key is required but not configured.
+    if require_api_key and not server_config.api_key:
+        error = GsiftError(
+            code="CONFIG_ERROR",
+            message="--require-api-key is set but api_key is not configured",
+            details={"hint": "Set server.api_key in config.yaml or use GSIFT_API_KEY env var"},
+        )
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    # Warn when running without authentication.
+    if not server_config.api_key:
+        typer.echo(
+            "WARNING: api_key is not configured; server accepts unauthenticated requests.",
+            err=True,
+        )
+    if not server_config.admin_api_key:
+        typer.echo(
+            "WARNING: admin_api_key is not configured; admin endpoints are inaccessible.",
+            err=True,
+        )
 
     # Determine bind host
     if server_config.require_tailscale:

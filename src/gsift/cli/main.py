@@ -2480,8 +2480,8 @@ _LIST_MIME_TYPE_SHORTCUTS = {
 }
 
 
-@app.command()
-def list(
+@app.command(name="list")
+def list_files(
     ctx: typer.Context,
     folder: Optional[str] = typer.Option(
         None, "--folder", "-f", help="List files under folder path"

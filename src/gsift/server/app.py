@@ -73,7 +73,7 @@ def create_app(
     from datetime import datetime
     from pathlib import Path
 
-    from fastapi import Depends, FastAPI, File as FastAPIFile, HTTPException, Query, Request, Security, UploadFile
+    from fastapi import BackgroundTasks, Depends, FastAPI, File as FastAPIFile, HTTPException, Query, Request, Security, UploadFile
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -116,11 +116,27 @@ def create_app(
         if not credentials or credentials.credentials != server_config.api_key:
             raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
+    # Admin auth (separate key from search auth)
+    async def verify_admin_key(
+        credentials: Optional[HTTPAuthorizationCredentials] = Security(security),
+    ):
+        if not server_config.admin_api_key:
+            return
+        if not credentials or credentials.credentials != server_config.admin_api_key:
+            from fastapi.responses import Response
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or missing admin API key",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     # Store state
     app.state.profile_name = profile_name
     app.state.user_email = user_email
     app.state.searcher = None
     app.state.metadata_store = None
+    app.state._started_at = None
+    app.state._jobs = {}  # job_id -> {status, error, started_at, finished_at}
 
     @app.on_event("startup")
     async def startup():
@@ -145,6 +161,7 @@ def create_app(
             vector_store=vector_store,
             metadata_store=metadata_store,
         )
+        app.state._started_at = datetime.utcnow()
 
     @app.get("/health")
     async def health():
@@ -341,6 +358,151 @@ def create_app(
                 result["extraction"] = "failed"
 
         return result
+
+    # ── Admin endpoints ────────────────────────────────────────────────────
+    # All routes require Authorization: Bearer <admin_api_key>.
+    # The admin key is configured separately from the search key so that
+    # search access can be granted without exposing pipeline control.
+
+    @app.get("/admin/status", dependencies=[Depends(verify_admin_key)])
+    async def admin_status():
+        """Full pipeline status: file counts, sync time, model, DB size, uptime."""
+        import importlib.metadata as _imeta
+        import os
+
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        stats = app.state.metadata_store.get_status_stats()
+        sync_state = app.state.metadata_store.get_sync_state()
+
+        try:
+            version = _imeta.version("gsift")
+        except _imeta.PackageNotFoundError:
+            version = "unknown"
+
+        data_dir = ensure_data_dir(profile_name)
+        db_path = data_dir / "metadata.db"
+        db_size_mb = round(os.path.getsize(db_path) / (1024 * 1024), 2) if db_path.exists() else 0.0
+
+        vector_count = 0
+        try:
+            vector_count = app.state.searcher.vector_store.collection.count()
+        except Exception:
+            pass
+
+        uptime = 0
+        if app.state._started_at:
+            uptime = int((datetime.utcnow() - app.state._started_at).total_seconds())
+
+        last_sync = None
+        sync_mode = "incremental"
+        if sync_state and sync_state.get("last_sync_time"):
+            last_sync = sync_state["last_sync_time"].isoformat()
+
+        return {
+            "version": version,
+            "profile": profile_name,
+            "index": {
+                "total_files": stats["files_indexed"],
+                "last_sync": last_sync,
+                "sync_mode": sync_mode,
+            },
+            "pipeline": {
+                "extracted": stats["files_extracted"],
+                "summarized": stats["files_summarized"],
+                "embedded": stats["files_embedded"],
+                "failed": stats["files_failed"],
+            },
+            "storage": {
+                "db_size_mb": db_size_mb,
+                "vector_count": vector_count,
+                "model": profile_config.embedding.model if profile_config else "unknown",
+            },
+            "uptime_seconds": uptime,
+        }
+
+    @app.get("/admin/pipeline", dependencies=[Depends(verify_admin_key)])
+    async def admin_pipeline():
+        """Per-stage status breakdown: extraction, summary, and embedding counts."""
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        return app.state.metadata_store.get_pipeline_breakdown()
+
+    @app.get("/admin/errors", dependencies=[Depends(verify_admin_key)])
+    async def admin_errors():
+        """Last 50 failed files with error messages."""
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        failed = app.state.metadata_store.get_failed_files(limit=50)
+        return {"count": len(failed), "errors": failed}
+
+    @app.post("/admin/reindex", dependencies=[Depends(verify_admin_key)])
+    async def admin_reindex(background_tasks: BackgroundTasks):
+        """Trigger incremental sync in the background; returns job_id to poll."""
+        import asyncio
+        import sys
+        import uuid as _uuid
+
+        job_id = str(_uuid.uuid4())
+        app.state._jobs[job_id] = {
+            "status": "running",
+            "error": None,
+            "started_at": datetime.utcnow().isoformat(),
+            "finished_at": None,
+        }
+
+        async def _run_sync():
+            cmds = [
+                [sys.executable, "-m", "gsift", "--profile", profile_name, "--cron", "index"],
+                [sys.executable, "-m", "gsift", "--profile", profile_name, "--cron", "process"],
+                [sys.executable, "-m", "gsift", "--profile", profile_name, "--cron", "embed"],
+            ]
+            try:
+                for cmd in cmds:
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    _, stderr = await proc.communicate()
+                    if proc.returncode != 0:
+                        raise RuntimeError(stderr.decode().strip() or f"Command failed: {cmd}")
+                app.state._jobs[job_id]["status"] = "done"
+            except Exception as exc:
+                app.state._jobs[job_id]["status"] = "error"
+                app.state._jobs[job_id]["error"] = str(exc)
+            finally:
+                app.state._jobs[job_id]["finished_at"] = datetime.utcnow().isoformat()
+
+        background_tasks.add_task(_run_sync)
+        return {"job_id": job_id, "status": "running"}
+
+    @app.get("/admin/jobs/{job_id}", dependencies=[Depends(verify_admin_key)])
+    async def admin_job_status(job_id: str):
+        """Poll the status of a reindex job."""
+        job = app.state._jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        return {"job_id": job_id, **job}
+
+    @app.delete("/admin/errors/{file_id}", dependencies=[Depends(verify_admin_key)])
+    async def admin_clear_error(file_id: str):
+        """Clear error state for a file and re-queue it for processing."""
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        file_data = app.state.metadata_store.get_file(file_id)
+        if not file_data:
+            raise HTTPException(status_code=404, detail=f"File not found: {file_id}")
+
+        updated = app.state.metadata_store.reset_file_for_requeue(file_id)
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"No processing status for file: {file_id}")
+
+        return {"file_id": file_id, "status": "re-queued"}
 
     return app
 

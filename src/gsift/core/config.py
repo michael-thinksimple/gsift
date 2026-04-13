@@ -181,6 +181,10 @@ class ServerConfig(BaseModel):
         default=None,
         description="API key for Bearer token auth. None = no auth required.",
     )
+    admin_api_key: Optional[str] = Field(
+        default=None,
+        description="Separate API key for /admin/* routes. None = no auth required.",
+    )
     cors_origins: list[str] = Field(
         default_factory=lambda: ["*"],
         description="Allowed CORS origins. ['*'] allows all.",

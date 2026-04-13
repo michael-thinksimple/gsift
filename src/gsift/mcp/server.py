@@ -79,6 +79,20 @@ LIST_SOURCES_TOOL = Tool(
     },
 )
 
+GET_PIPELINE_STATUS_TOOL = Tool(
+    name="get_pipeline_status",
+    description=(
+        "Get full pipeline status including per-stage processing counts (extraction, "
+        "summarization, embedding), failure counts by stage, last sync time, "
+        "database size, and vector count. Use this to monitor the health of the "
+        "gsift indexing pipeline."
+    ),
+    inputSchema={
+        "type": "object",
+        "properties": {},
+    },
+)
+
 
 def create_mcp_server(
     profile_name: str = "default",
@@ -109,7 +123,7 @@ def create_mcp_server(
 
     @server.list_tools()
     async def list_tools() -> list[Tool]:
-        return [SEARCH_DOCUMENTS_TOOL, GET_DOCUMENT_TOOL, LIST_SOURCES_TOOL]
+        return [SEARCH_DOCUMENTS_TOOL, GET_DOCUMENT_TOOL, LIST_SOURCES_TOOL, GET_PIPELINE_STATUS_TOOL]
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
@@ -119,6 +133,8 @@ def create_mcp_server(
             return _handle_get_document(metadata_store, arguments)
         elif name == "list_sources":
             return _handle_list_sources(metadata_store)
+        elif name == "get_pipeline_status":
+            return _handle_get_pipeline_status(metadata_store, data_dir)
         else:
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
 
@@ -227,6 +243,45 @@ def _handle_list_sources(
         "files_failed": stats["files_failed"],
         "last_crawl_time": stats["last_crawl_time"],
         "last_process_time": stats["last_process_time"],
+    }
+
+    return [TextContent(type="text", text=json.dumps(output, indent=2))]
+
+
+def _handle_get_pipeline_status(
+    metadata_store: SQLiteMetadataStore,
+    data_dir: Path,
+) -> list[TextContent]:
+    import json
+    import os
+
+    stats = metadata_store.get_status_stats()
+    breakdown = metadata_store.get_pipeline_breakdown()
+    sync_state = metadata_store.get_sync_state()
+
+    db_path = data_dir / "metadata.db"
+    db_size_mb = round(os.path.getsize(db_path) / (1024 * 1024), 2) if db_path.exists() else 0.0
+
+    last_sync = None
+    if sync_state and sync_state.get("last_sync_time"):
+        last_sync = sync_state["last_sync_time"].isoformat()
+
+    output = {
+        "summary": {
+            "files_indexed": stats["files_indexed"],
+            "files_extracted": stats["files_extracted"],
+            "files_summarized": stats["files_summarized"],
+            "files_embedded": stats["files_embedded"],
+            "files_failed": stats["files_failed"],
+            "files_pending": stats["files_pending"],
+            "last_crawl_time": stats["last_crawl_time"],
+            "last_process_time": stats["last_process_time"],
+        },
+        "breakdown": breakdown,
+        "storage": {
+            "db_size_mb": db_size_mb,
+            "last_sync": last_sync,
+        },
     }
 
     return [TextContent(type="text", text=json.dumps(output, indent=2))]

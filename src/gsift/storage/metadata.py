@@ -746,6 +746,110 @@ class SQLiteMetadataStore:
                 corpus.append((file_id, "\n".join(parts)))
         return corpus
 
+    def get_pipeline_breakdown(self) -> dict:
+        """Get per-stage processing status counts.
+
+        Returns a dict with keys 'extraction', 'summary', 'embedding', each
+        mapping to a dict of {status_value: count} for that stage.
+        """
+        with Session(self.engine) as session:
+            extraction_rows = (
+                session.query(ProcessingStatus.extraction_status, __import__("sqlalchemy").func.count(ProcessingStatus.file_id))
+                .group_by(ProcessingStatus.extraction_status)
+                .all()
+            )
+            summary_rows = (
+                session.query(ProcessingStatus.summary_status, __import__("sqlalchemy").func.count(ProcessingStatus.file_id))
+                .group_by(ProcessingStatus.summary_status)
+                .all()
+            )
+            embedding_rows = (
+                session.query(ProcessingStatus.embedding_status, __import__("sqlalchemy").func.count(ProcessingStatus.file_id))
+                .group_by(ProcessingStatus.embedding_status)
+                .all()
+            )
+            return {
+                "extraction": {status: count for status, count in extraction_rows},
+                "summary": {status: count for status, count in summary_rows},
+                "embedding": {status: count for status, count in embedding_rows},
+            }
+
+    def get_failed_files(self, limit: int = 50) -> List[dict]:
+        """Get files with any failed processing status, newest attempts first.
+
+        Args:
+            limit: Maximum number of files to return.
+
+        Returns:
+            List of dicts with file metadata and per-stage error details.
+        """
+        from sqlalchemy import or_
+
+        with Session(self.engine) as session:
+            rows = (
+                session.query(File, ProcessingStatus)
+                .join(ProcessingStatus, File.file_id == ProcessingStatus.file_id)
+                .filter(
+                    or_(
+                        ProcessingStatus.extraction_status == "failed",
+                        ProcessingStatus.summary_status == "failed",
+                        ProcessingStatus.embedding_status == "failed",
+                    )
+                )
+                .order_by(ProcessingStatus.last_attempt.desc())
+                .limit(limit)
+                .all()
+            )
+
+            result = []
+            for f, ps in rows:
+                errors = []
+                if ps.extraction_status == "failed":
+                    errors.append({"stage": "extraction", "error": ps.extraction_error})
+                if ps.summary_status == "failed":
+                    errors.append({"stage": "summary", "error": ps.summary_error})
+                if ps.embedding_status == "failed":
+                    errors.append({"stage": "embedding", "error": ps.embedding_error})
+                result.append({
+                    "file_id": f.file_id,
+                    "name": f.name,
+                    "path": f.path,
+                    "mime_type": f.mime_type,
+                    "errors": errors,
+                    "last_attempt": ps.last_attempt.isoformat() if ps.last_attempt else None,
+                })
+            return result
+
+    def reset_file_for_requeue(self, file_id: str) -> bool:
+        """Reset all failed processing stages back to pending.
+
+        Clears error messages alongside the status reset so the file will be
+        picked up on the next run of ``gsift process`` / ``gsift embed``.
+
+        Args:
+            file_id: The Google Drive file ID.
+
+        Returns:
+            True if the file was found and updated, False if not found.
+        """
+        with Session(self.engine) as session:
+            status = session.get(ProcessingStatus, file_id)
+            if not status:
+                return False
+
+            if status.extraction_status == "failed":
+                status.extraction_status = "pending"
+                status.extraction_error = None
+            if status.summary_status == "failed":
+                status.summary_status = "pending"
+                status.summary_error = None
+            if status.embedding_status == "failed":
+                status.embedding_status = "pending"
+                status.embedding_error = None
+
+            session.commit()
+            return True
+
     def close(self) -> None:
         """Clean up resources (dispose of engine).
 

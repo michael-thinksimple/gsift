@@ -229,6 +229,7 @@ class Searcher:
                 negated_terms=negated_terms,
                 date_filters=date_filters,
                 owner_filter=owner_filter,
+                type_filter=combined_filters.get("type"),
             )
 
         if search_mode == "hybrid":
@@ -284,6 +285,7 @@ class Searcher:
             negated_terms=negated_terms,
             date_filters=date_filters,
             owner_filter=owner_filter,
+            type_filter=combined_filters.get("type"),
         )
 
     def _keyword_search(
@@ -296,6 +298,7 @@ class Searcher:
         negated_terms: Optional[list[str]] = None,
         date_filters: Optional[dict[str, str]] = None,
         owner_filter: Optional[dict[str, str]] = None,
+        type_filter: Optional[str] = None,
     ) -> list[SearchResult]:
         """Pure BM25 keyword search.
 
@@ -316,6 +319,7 @@ class Searcher:
             negated_terms=negated_terms,
             date_filters=date_filters,
             owner_filter=owner_filter,
+            type_filter=type_filter,
         )
 
     def _hybrid_search(
@@ -363,6 +367,7 @@ class Searcher:
             negated_terms=negated_terms,
             date_filters=date_filters,
             owner_filter=owner_filter,
+            type_filter=combined_filters.get("type"),
         )
 
     # ------------------------------------------------------------------
@@ -379,6 +384,7 @@ class Searcher:
         negated_terms: Optional[list[str]] = None,
         date_filters: Optional[dict[str, str]] = None,
         owner_filter: Optional[dict[str, str]] = None,
+        type_filter: Optional[str] = None,
     ) -> list[SearchResult]:
         """Apply permission filter, AST post-filters, offset, and metadata enrichment.
 
@@ -395,6 +401,10 @@ class Searcher:
             owner_filter:   include only documents where at least one
                             permission entry has an email_address matching the
                             owner/author filter value (substring match).
+            type_filter:    include only documents whose mime_type matches one
+                            of the comma-separated type values (shortcuts like
+                            ``pdf``, ``doc`` are expanded via
+                            ``_MIME_TYPE_SHORTCUTS``).
         """
         results: list[SearchResult] = []
         user_domain = extract_user_domain(user_email)
@@ -454,6 +464,15 @@ class Searcher:
                 if wanted and not _has_permission_match(permissions, wanted):
                     continue
 
+            # --- MIME type filter ---
+            if type_filter:
+                allowed_mimes = {
+                    _MIME_TYPE_SHORTCUTS.get(t.strip().lower(), t.strip())
+                    for t in type_filter.split(",")
+                }
+                if file_data.get("mime_type") not in allowed_mimes:
+                    continue
+
             # Handle offset - skip first N valid results
             if skipped < offset:
                 skipped += 1
@@ -509,6 +528,7 @@ class Searcher:
             negated_terms=negated_terms,
             date_filters=date_filters,
             owner_filter=owner_filter,
+            type_filter=filters.get("type"),
         )
 
         # For filter-only, set score to 1.0 (all equally relevant)

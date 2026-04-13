@@ -200,3 +200,125 @@ class TestProcessResultsUnmigratedWarning:
                 candidates, "alice@corp.com", limit=10, offset=0, include_summary=False
             )
             mock_can.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# _process_results: type (mime_type) post-filter
+# ---------------------------------------------------------------------------
+
+class TestTypeFilter:
+    """type_filter in _process_results filters by mime_type post-retrieval."""
+
+    def _make_candidate(self, file_id: str) -> dict:
+        return {"file_id": file_id, "distance": 0.1, "metadata": {"perm_metadata_version": 1}}
+
+    def _make_file_data(self, mime_type: str) -> dict:
+        return {
+            "name": "file",
+            "path": "/docs",
+            "mime_type": mime_type,
+            "web_view_link": None,
+            "summary": None,
+            "created_time": None,
+            "modified_time": None,
+            "size_bytes": None,
+            "permissions": [{"type": "anyone", "role": "reader"}],
+        }
+
+    def test_type_pdf_returns_only_pdfs(self, searcher):
+        """type=pdf must exclude non-PDF results."""
+        candidates = [
+            self._make_candidate("pdf1"),
+            self._make_candidate("doc1"),
+            self._make_candidate("sheet1"),
+        ]
+
+        def get_file(file_id):
+            mime_map = {
+                "pdf1": "application/pdf",
+                "doc1": "application/vnd.google-apps.document",
+                "sheet1": "application/vnd.google-apps.spreadsheet",
+            }
+            return self._make_file_data(mime_map[file_id])
+
+        searcher.metadata_store.get_file_with_permissions.side_effect = get_file
+
+        with patch("gsift.search.searcher.can_access_file", return_value=True):
+            results = searcher._process_results(
+                candidates, "user@corp.com", limit=10, offset=0, include_summary=False,
+                type_filter="pdf",
+            )
+
+        assert len(results) == 1
+        assert results[0].file_id == "pdf1"
+        assert results[0].mime_type == "application/pdf"
+
+    def test_type_multi_returns_matching_types(self, searcher):
+        """type=doc,pdf must return both Google Docs and PDFs."""
+        candidates = [
+            self._make_candidate("pdf1"),
+            self._make_candidate("doc1"),
+            self._make_candidate("sheet1"),
+        ]
+
+        def get_file(file_id):
+            mime_map = {
+                "pdf1": "application/pdf",
+                "doc1": "application/vnd.google-apps.document",
+                "sheet1": "application/vnd.google-apps.spreadsheet",
+            }
+            return self._make_file_data(mime_map[file_id])
+
+        searcher.metadata_store.get_file_with_permissions.side_effect = get_file
+
+        with patch("gsift.search.searcher.can_access_file", return_value=True):
+            results = searcher._process_results(
+                candidates, "user@corp.com", limit=10, offset=0, include_summary=False,
+                type_filter="doc,pdf",
+            )
+
+        result_ids = {r.file_id for r in results}
+        assert result_ids == {"pdf1", "doc1"}
+
+    def test_type_full_mime_string_accepted(self, searcher):
+        """Passing a full MIME type string (not a shortcut) must also work."""
+        candidates = [self._make_candidate("f1"), self._make_candidate("f2")]
+
+        def get_file(file_id):
+            mime_map = {
+                "f1": "application/pdf",
+                "f2": "application/vnd.google-apps.document",
+            }
+            return self._make_file_data(mime_map[file_id])
+
+        searcher.metadata_store.get_file_with_permissions.side_effect = get_file
+
+        with patch("gsift.search.searcher.can_access_file", return_value=True):
+            results = searcher._process_results(
+                candidates, "user@corp.com", limit=10, offset=0, include_summary=False,
+                type_filter="application/pdf",
+            )
+
+        assert len(results) == 1
+        assert results[0].file_id == "f1"
+
+    def test_no_type_filter_returns_all(self, searcher):
+        """When type_filter is None, all mime types pass through."""
+        candidates = [self._make_candidate("f1"), self._make_candidate("f2")]
+
+        def get_file(file_id):
+            mime_map = {
+                "f1": "application/pdf",
+                "f2": "application/vnd.google-apps.document",
+            }
+            return self._make_file_data(mime_map[file_id])
+
+        searcher.metadata_store.get_file_with_permissions.side_effect = get_file
+
+        with patch("gsift.search.searcher.can_access_file", return_value=True):
+            results = searcher._process_results(
+                candidates, "user@corp.com", limit=10, offset=0, include_summary=False,
+                type_filter=None,
+            )
+
+        assert len(results) == 2

@@ -2,6 +2,36 @@
 
 All notable changes to gsift are documented here.
 
+## [0.2.0] - 2026-04-13
+
+### Features
+- **Multi-format extraction**: audio/video transcription via Whisper, image descriptions via vision LLM, Office/PDF via Docling
+- **LLM summarization**: per-chunk summarization via LiteLLM for improved semantic recall
+- **HTTP server** (`gsift serve`): FastAPI with Bearer token auth, CORS, admin API, background jobs, async upload, upload status polling
+- **MCP server**: semantic search, document retrieval, and sources tools for AI assistant integration
+- **Docker support**: multi-stage Dockerfile, docker-compose with named volumes, healthcheck, SIGTERM-safe shutdown
+- **Profile support**: multi-profile config with per-profile Google Drive credentials and embedding settings
+- **Hybrid search**: BM25 sparse index + ChromaDB dense embeddings fused via Reciprocal Rank Fusion
+- **Cron mode** (`--cron`): timestamped one-liner output for scheduled sync jobs
+- **Onboarding wizard** (`gsift init`): interactive setup for auth, credentials, folder, and API key
+- **Security hardening**: API key enforcement, CORS lockdown, admin key separation, input sanitisation
+- **Embedding pre-warm**: SentenceTransformer model loaded on startup to eliminate cold-query latency
+- **Graceful shutdown**: `timeout_graceful_shutdown=8` ensures in-flight requests drain on SIGTERM
+
+### Bug Fixes
+- Auto-create default profile when env vars are set but no profiles exist ([SIF-32](https://github.com/mjfork/gsift/issues))
+- Embedding pre-warm failure is non-fatal; server continues serving requests ([SIF-33](https://github.com/mjfork/gsift/issues))
+- Graceful OAuth degradation in `gsift serve` when credentials are unavailable
+- `GSIFT_USER_EMAIL` env var bypass for headless server deployments
+- Terminal upload status for `not_extractable` files in status polling endpoint
+
+### Infrastructure
+- GitHub Actions CI: test matrix on Python 3.11/3.12 with coverage gate
+- GitHub Actions PyPI publish: triggers on `v*` tags via `pypa/gh-action-pypi-publish`
+- GitHub Actions Docker build: validates image on every push to master and on version tags
+
+---
+
 ## Phase 3 — Launch Readiness & First Users
 
 ### M3.5 — Documentation

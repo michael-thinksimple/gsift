@@ -345,6 +345,24 @@ def load_config(config_path: Optional[Path] = None) -> GsiftConfig:
     return config
 
 
+def save_config(config: GsiftConfig, config_path: Optional[Path] = None) -> None:
+    """Save configuration to YAML file.
+
+    Args:
+        config: The GsiftConfig instance to serialize and write.
+        config_path: Path to config file. If None, uses default XDG location.
+    """
+    if config_path is None:
+        config_path = get_config_file()
+
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Serialize to dict, dropping fields that are None so the YAML stays minimal
+    raw = config.model_dump(exclude_none=True)
+    with open(config_path, "w") as f:
+        yaml.dump(raw, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+
+
 def ensure_data_dir(profile: str = "default") -> Path:
     """Ensure profile data directory exists.
 

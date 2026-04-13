@@ -100,7 +100,9 @@ def main(
         raise typer.Exit(code=0)
 
     # Load configuration
+    from gsift.core.config import get_config_file
     config = load_config()
+    _config_file_exists = get_config_file().exists()
 
     # Determine effective profile
     effective_profile = profile
@@ -117,9 +119,149 @@ def main(
         "config": config,
     }
 
+    # First-run detection: if no config.yaml exists and the user isn't already
+    # running `init` or `version`, print a one-line hint to stderr.
+    if (
+        not _config_file_exists
+        and ctx.invoked_subcommand not in (None, "init", "version")
+        and not show_version
+    ):
+        typer.echo(
+            "Hint: no config found — run 'gsift init' to get started.",
+            err=True,
+        )
+
     # Show help if no subcommand
     if ctx.invoked_subcommand is None:
         typer.echo(ctx.get_help())
+
+
+@app.command()
+def init(ctx: typer.Context) -> None:
+    """Interactive setup wizard — from zero to first search in 10 minutes.
+
+    Creates ~/.config/gsift/config.yaml with your chosen authentication method,
+    Drive folder, and API key.
+
+    Examples:
+        gsift init
+        gsift --profile work init
+    """
+    import secrets
+    import shutil
+
+    from gsift.core.config import (
+        IndexConfig,
+        IndexPathConfig,
+        ProfileConfig,
+        ServerConfig,
+        extract_drive_id,
+        get_config_dir,
+        get_config_file,
+        save_config,
+    )
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    config = cli_ctx.get("config")
+
+    config_file = get_config_file()
+    config_dir = get_config_dir()
+    config_dir.mkdir(parents=True, exist_ok=True)
+
+    typer.echo(f"gsift init — setting up profile '{profile_name}'")
+    typer.echo()
+
+    # ── Step 1: Auth method ───────────────────────────────────────────────────
+    typer.echo("Authentication method:")
+    typer.echo("  [1] OAuth (personal Drive — recommended for most users)")
+    typer.echo("  [2] Service account (shared Drive / server deployments)")
+    auth_choice = typer.prompt("Choose", default="1").strip()
+
+    service_account_path: Optional[str] = None
+    oauth_client_secret_path: Optional[str] = None
+
+    if auth_choice == "2":
+        raw_sa = typer.prompt("Path to service account JSON file").strip()
+        sa_path = Path(raw_sa).expanduser()
+        if not sa_path.exists():
+            typer.echo(f"Error: file not found: {sa_path}", err=True)
+            raise typer.Exit(code=1)
+        dest = config_dir / sa_path.name
+        if dest != sa_path:
+            shutil.copy2(sa_path, dest)
+            typer.echo(f"  Copied to {dest}")
+        service_account_path = str(dest)
+    else:
+        raw_cs = typer.prompt("Path to client_secret.json").strip()
+        cs_path = Path(raw_cs).expanduser()
+        if not cs_path.exists():
+            typer.echo(f"Error: file not found: {cs_path}", err=True)
+            raise typer.Exit(code=1)
+        dest = config_dir / cs_path.name
+        if dest != cs_path:
+            shutil.copy2(cs_path, dest)
+            typer.echo(f"  Copied to {dest}")
+        oauth_client_secret_path = str(dest)
+
+    # ── Step 2: Folder to index ───────────────────────────────────────────────
+    typer.echo()
+    raw_folder = typer.prompt(
+        'Folder to index (Drive URL, folder ID, or "root" for all of My Drive)',
+        default="root",
+    ).strip()
+    folder_id = extract_drive_id(raw_folder)
+    if not folder_id:
+        typer.echo(f"Error: could not extract a Drive folder ID from: {raw_folder}", err=True)
+        raise typer.Exit(code=1)
+
+    # ── Step 3: Server API key ────────────────────────────────────────────────
+    typer.echo()
+    raw_key = typer.prompt(
+        "Server API key (leave blank to auto-generate)",
+        default="",
+        hide_input=False,
+    ).strip()
+    api_key: Optional[str] = raw_key if raw_key else secrets.token_hex(32)
+    generated = not raw_key
+
+    # ── Step 4: Write config ──────────────────────────────────────────────────
+    # Preserve any existing profiles; update or create the target profile.
+    profile = config.profiles.get(profile_name, ProfileConfig())
+    if service_account_path:
+        profile.service_account = service_account_path
+    if oauth_client_secret_path:
+        profile.oauth_client_secret = oauth_client_secret_path
+    profile.index = IndexConfig(paths=[IndexPathConfig(path=folder_id)])
+    profile.server = ServerConfig(api_key=api_key)
+    config.profiles[profile_name] = profile
+
+    try:
+        save_config(config)
+    except OSError as e:
+        typer.echo(f"Error: failed to write config: {e}", err=True)
+        raise typer.Exit(code=1)
+
+    typer.echo()
+    typer.echo(f"✓ Config written to {config_file}")
+    if oauth_client_secret_path:
+        typer.echo(f"✓ client_secret.json copied to {config_dir}")
+    if generated:
+        typer.echo(f"✓ Generated API key: {api_key}")
+    typer.echo()
+    typer.echo("Next steps:")
+    if oauth_client_secret_path:
+        typer.echo("  gsift auth login          → Authenticate with Google (search)")
+        typer.echo("  gsift auth login-index    → Authenticate with Google (Drive indexing)")
+    typer.echo("  gsift index               → Crawl Drive")
+    typer.echo("  gsift process             → Extract text")
+    typer.echo("  gsift embed               → Generate embeddings")
+    typer.echo("  gsift serve               → Start search server")
+    typer.echo()
+    typer.echo("Tip: run with --copy-url on headless/SSH hosts:")
+    typer.echo("  gsift auth login --copy-url")
+
+    raise typer.Exit(code=0)
 
 
 @app.command()
@@ -2879,8 +3021,20 @@ def auth_status(ctx: typer.Context) -> None:
 
 
 @auth_app.command()
-def login(ctx: typer.Context) -> None:
-    """Authenticate via OAuth (opens browser)."""
+def login(
+    ctx: typer.Context,
+    headless: bool = typer.Option(
+        False, "--headless", help="Print auth URL and ask for code (no browser)"
+    ),
+    copy_url: bool = typer.Option(
+        False, "--copy-url", help="Print auth URL and accept full callback URL (headless-friendly)"
+    ),
+) -> None:
+    """Authenticate via OAuth (opens browser).
+
+    For containerised or SSH environments use --copy-url: the auth URL is
+    printed, you open it in any browser, and paste the full redirect URL back.
+    """
     from gsift.auth import OAuthManager
 
     cli_ctx = get_ctx(ctx)
@@ -2912,7 +3066,7 @@ def login(ctx: typer.Context) -> None:
     oauth = OAuthManager(profile_name, client_secrets_path)
 
     try:
-        oauth.login()
+        oauth.login(headless=headless, copy_url=copy_url)
         identity = oauth.get_user_identity()
         email = identity.get("email") if identity else "unknown"
 
@@ -2942,7 +3096,15 @@ def login(ctx: typer.Context) -> None:
 
 
 @auth_app.command(name="login-index")
-def login_index(ctx: typer.Context) -> None:
+def login_index(
+    ctx: typer.Context,
+    headless: bool = typer.Option(
+        False, "--headless", help="Print auth URL and ask for code (no browser)"
+    ),
+    copy_url: bool = typer.Option(
+        False, "--copy-url", help="Print auth URL and accept full callback URL (headless-friendly)"
+    ),
+) -> None:
     """Authenticate for indexing (Drive access, opens browser).
 
     This is separate from 'gsift auth login' which authenticates for search.
@@ -2950,6 +3112,7 @@ def login_index(ctx: typer.Context) -> None:
 
     Examples:
         gsift auth login-index
+        gsift auth login-index --copy-url   # headless / container-friendly
         gsift auth login-index --profile work
     """
     from gsift.auth import OAuthManager
@@ -2984,10 +3147,10 @@ def login_index(ctx: typer.Context) -> None:
     oauth = OAuthManager(profile_name, client_secrets_path)
 
     try:
-        if not json_output:
+        if not json_output and not (headless or copy_url):
             typer.echo("Opening browser for Drive access authorization...")
 
-        creds = oauth.login_for_drive()
+        creds = oauth.login_for_drive(headless=headless, copy_url=copy_url)
 
         # Get the email from Drive API
         drive = DriveService(oauth_credentials=creds)
@@ -3018,6 +3181,56 @@ def login_index(ctx: typer.Context) -> None:
         error = GsiftError(code="AUTH_ERROR", message=f"Authentication failed: {e}")
         typer.echo(format_error(error, json_output), err=True)
         raise typer.Exit(code=1)
+
+
+@auth_app.command(name="generate-api-key")
+def generate_api_key(ctx: typer.Context) -> None:
+    """Generate a random API key and write it to config.yaml.
+
+    Prints the generated key to stdout so it can be captured for use in
+    clients, docker-compose .env files, etc.
+
+    Examples:
+        gsift auth generate-api-key
+        gsift --profile work auth generate-api-key
+    """
+    import secrets
+
+    from gsift.core.config import (
+        ProfileConfig,
+        get_config_file,
+        save_config,
+    )
+
+    cli_ctx = get_ctx(ctx)
+    profile_name = cli_ctx.get("profile", "default")
+    json_output = cli_ctx.get("json_output", False)
+    config = cli_ctx.get("config")
+
+    # Ensure the profile exists in config
+    if profile_name not in config.profiles:
+        config.profiles[profile_name] = ProfileConfig()
+
+    # Generate a URL-safe key (32 bytes → 64 hex chars)
+    api_key = secrets.token_hex(32)
+    config.profiles[profile_name].server.api_key = api_key
+
+    try:
+        save_config(config)
+    except OSError as e:
+        error = GsiftError(code="IO_ERROR", message=f"Failed to write config: {e}")
+        typer.echo(format_error(error, json_output), err=True)
+        raise typer.Exit(code=1)
+
+    if json_output:
+        typer.echo(json.dumps({"api_key": api_key, "profile": profile_name}))
+    else:
+        typer.echo(f"Generated API key (saved to {get_config_file()}):")
+        typer.echo(f"  {api_key}")
+        typer.echo()
+        typer.echo("Set this in your client or docker-compose .env as GSIFT_API_KEY.")
+
+    raise typer.Exit(code=0)
 
 
 @auth_app.command()
@@ -3081,6 +3294,7 @@ def serve(
     status: bool = typer.Option(False, "--status", help="Show service status"),
     json_logs: bool = typer.Option(False, "--json-logs", help="Structured JSON log output (one object per line)"),
     require_api_key: bool = typer.Option(False, "--require-api-key", help="Fail hard if api_key is not configured"),
+    generate_key: bool = typer.Option(False, "--generate-key", help="Generate and save a new API key, then exit"),
 ) -> None:
     """Start HTTP server for remote search access.
 
@@ -3102,6 +3316,34 @@ def serve(
     config = cli_ctx.get("config")
     profile_name = cli_ctx.get("profile", "default")
     json_output = cli_ctx.get("json_output", False)
+
+    # Handle --generate-key: generate a new API key, save it, and exit.
+    if generate_key:
+        import secrets
+
+        from gsift.core.config import ProfileConfig, get_config_file, save_config
+
+        if profile_name not in config.profiles:
+            config.profiles[profile_name] = ProfileConfig()
+
+        api_key = secrets.token_hex(32)
+        config.profiles[profile_name].server.api_key = api_key
+
+        try:
+            save_config(config)
+        except OSError as e:
+            error = GsiftError(code="IO_ERROR", message=f"Failed to write config: {e}")
+            typer.echo(format_error(error, json_output), err=True)
+            raise typer.Exit(code=1)
+
+        if json_output:
+            typer.echo(json.dumps({"api_key": api_key, "profile": profile_name}))
+        else:
+            typer.echo(f"Generated API key (saved to {get_config_file()}):")
+            typer.echo(f"  {api_key}")
+            typer.echo()
+            typer.echo("Set this in your client or docker-compose .env as GSIFT_API_KEY.")
+        raise typer.Exit(code=0)
 
     service_name = _get_service_name(profile_name)
     service_dir = Path.home() / ".config" / "systemd" / "user"

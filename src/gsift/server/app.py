@@ -151,11 +151,16 @@ def create_app(
     app.state.searcher = None
     app.state.metadata_store = None
     app.state._started_at = None
-    app.state._jobs = {}  # job_id -> {status, error, started_at, finished_at}
+    app.state.init_error = None  # Set on startup failure; causes 503 on all data routes
 
     @app.on_event("startup")
     async def startup():
-        """Initialize search services."""
+        """Initialize search services.
+
+        On failure, sets app.state.init_error and returns without raising so
+        that uvicorn continues running and can serve /health (503) instead of
+        crashing with an unformatted traceback.
+        """
         import logging as _logging
         _log = _logging.getLogger("gsift.server")
 
@@ -170,31 +175,64 @@ def create_app(
                 "Set server.admin_api_key in config.yaml or use GSIFT_ADMIN_API_KEY env var."
             )
 
-        if not profile_config:
-            raise RuntimeError(f"Profile '{profile_name}' not found")
+        try:
+            if not profile_config:
+                raise RuntimeError(f"Profile '{profile_name}' not found in config")
 
-        data_dir = ensure_data_dir(profile_name)
-        db_path = data_dir / "metadata.db"
+            data_dir = ensure_data_dir(profile_name)
+            db_path = data_dir / "metadata.db"
 
-        if not db_path.exists():
-            raise RuntimeError(f"No index found at {db_path}. Run 'gsift index' first.")
+            if not db_path.exists():
+                raise RuntimeError(
+                    f"No index found at {db_path}. Run 'gsift index' first."
+                )
 
-        metadata_store = SQLiteMetadataStore(db_path)
-        vector_store = ChromaVectorStore(data_dir)
-        vector_store.initialize()
-        embedding_service = EmbeddingService(profile_config.embedding)
+            metadata_store = SQLiteMetadataStore(db_path)
+            # Run schema migrations (including jobs table) on startup.
+            metadata_store.initialize()
+            vector_store = ChromaVectorStore(data_dir)
+            vector_store.initialize()
+            embedding_service = EmbeddingService(profile_config.embedding)
 
-        app.state.metadata_store = metadata_store
-        app.state.searcher = Searcher(
-            embedding_service=embedding_service,
-            vector_store=vector_store,
-            metadata_store=metadata_store,
-        )
-        app.state._started_at = datetime.utcnow()
+            app.state.metadata_store = metadata_store
+            app.state.searcher = Searcher(
+                embedding_service=embedding_service,
+                vector_store=vector_store,
+                metadata_store=metadata_store,
+            )
+            app.state._started_at = datetime.utcnow()
+
+        except Exception as exc:
+            _log.error("Server startup failed: %s", exc)
+            app.state.init_error = str(exc)
+            # Do NOT re-raise: let uvicorn keep running so /health can report
+            # the degraded state instead of showing an unformatted traceback.
+
+    def _require_ready():
+        """Raise HTTP 503 with a helpful message if startup failed."""
+        err = getattr(app.state, "init_error", None)
+        if err:
+            from fastapi import HTTPException
+            raise HTTPException(
+                status_code=503,
+                detail=f"Server not ready: {err}",
+            )
 
     @app.get("/health")
     async def health():
-        """Health check endpoint."""
+        """Health check endpoint.
+
+        Returns 200 with status='ok' when ready, or 200 with status='degraded'
+        and an error description when startup failed.  Always returns 200 so
+        that container healthchecks can distinguish 'still starting' from
+        'crashed'; callers should inspect the 'status' field.
+        """
+        err = getattr(app.state, "init_error", None)
+        if err:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "degraded", "error": err, "profile": profile_name},
+            )
         return {"status": "ok", "profile": profile_name}
 
     @app.get("/search", dependencies=[Depends(verify_api_key)])
@@ -230,6 +268,7 @@ def create_app(
     @app.get("/documents/{file_id}", dependencies=[Depends(verify_api_key)])
     async def get_document(file_id: str):
         """Get full metadata and summary for a document."""
+        _require_ready()
         if not app.state.metadata_store:
             raise HTTPException(status_code=503, detail="Server not initialized")
 
@@ -275,17 +314,21 @@ def create_app(
         return app.state.metadata_store.get_status_stats()
 
     @app.post("/upload", dependencies=[Depends(verify_api_key)])
-    async def upload_file(file: UploadFile = FastAPIFile(...)):
+    async def upload_file(
+        background_tasks: BackgroundTasks,
+        file: UploadFile = FastAPIFile(...),
+    ):
         """Upload a file for indexing through the extraction pipeline.
 
-        Accepts multipart file upload, stores locally, and processes through
-        extraction → summarization → embedding pipeline.
+        Accepts multipart file upload, stores the bytes, and immediately
+        returns a job handle.  Extraction → summarisation → embedding runs
+        in the background.  Poll /documents/{file_id}/status for progress.
         """
+        _require_ready()
         if not app.state.metadata_store:
             raise HTTPException(status_code=503, detail="Server not initialized")
 
-        from gsift.extraction import SUPPORTED_MIME_TYPES, LocalExtractor
-        from gsift.extraction.summarizer import create_summarizer
+        from gsift.extraction import SUPPORTED_MIME_TYPES
 
         content_type = file.content_type
         if not content_type:
@@ -333,62 +376,114 @@ def create_app(
             file_id, extraction_status="pending",
         )
 
-        result = {"file_id": file_id, "name": safe_name, "status": "indexed"}
+        # Capture references before the response is sent so the background
+        # task has everything it needs without touching app.state again.
+        _metadata_store = app.state.metadata_store
+        _searcher = app.state.searcher
 
-        extractor = LocalExtractor()
-        if extractor.can_extract(content_type):
+        def _process_upload_bg():
+            """Run extraction → summarisation → embedding in background thread."""
+            from gsift.extraction import LocalExtractor
+            from gsift.extraction.summarizer import create_summarizer
+
+            extractor = LocalExtractor()
+            if not extractor.can_extract(content_type):
+                return  # Nothing to extract; file is stored, status stays pending.
+
             extraction = extractor.extract(file_id, content_type, dest)
-            if extraction.success:
-                app.state.metadata_store.update_processing_status(
-                    file_id, extraction_status="completed", summary_status="pending",
+            if not extraction.success:
+                _metadata_store.update_processing_status(
+                    file_id,
+                    extraction_status="failed",
+                    extraction_error=extraction.error,
                 )
-                result["extraction"] = "completed"
+                return
 
-                summarizer = create_summarizer(profile_config.llm)
-                summary_result = summarizer.summarize(file_id, extraction.content)
-                if summary_result.success:
-                    app.state.metadata_store.update_processing_status(
-                        file_id,
-                        summary_status="completed",
-                        summary=summary_result.summary,
-                    )
-                    result["summary"] = "completed"
+            _metadata_store.update_processing_status(
+                file_id, extraction_status="completed", summary_status="pending",
+            )
 
-                    embed_result = app.state.searcher.embedding_service.embed_one(
-                        file_id=file_id,
-                        path=f"/uploads/{safe_name}",
-                        name=safe_name,
-                        summary=summary_result.summary,
-                    )
-                    if embed_result.success:
-                        app.state.searcher.vector_store.add(
-                            file_id=file_id,
-                            embedding=embed_result.embedding,
-                            metadata={"path": f"/uploads/{safe_name}", "name": safe_name},
-                        )
-                        app.state.metadata_store.update_embedding_status(
-                            file_id,
-                            embedding_status="completed",
-                            embedding_hash=embed_result.content_hash,
-                        )
-                        result["embedding"] = "completed"
-                    else:
-                        app.state.metadata_store.update_embedding_status(
-                            file_id, embedding_status="failed", embedding_error=embed_result.error,
-                        )
-                        result["embedding"] = "failed"
-                else:
-                    app.state.metadata_store.update_processing_status(
-                        file_id, summary_status="failed", summary_error=summary_result.error,
-                    )
-                    result["summary"] = "failed"
+            summarizer = create_summarizer(profile_config.llm)
+            summary_result = summarizer.summarize(file_id, extraction.content)
+            if not summary_result.success:
+                _metadata_store.update_processing_status(
+                    file_id,
+                    summary_status="failed",
+                    summary_error=summary_result.error,
+                )
+                return
+
+            _metadata_store.update_processing_status(
+                file_id,
+                summary_status="completed",
+                summary=summary_result.summary,
+            )
+
+            embed_result = _searcher.embedding_service.embed_one(
+                file_id=file_id,
+                path=f"/uploads/{safe_name}",
+                name=safe_name,
+                summary=summary_result.summary,
+            )
+            if embed_result.success:
+                _searcher.vector_store.add(
+                    file_id=file_id,
+                    embedding=embed_result.embedding,
+                    metadata={"path": f"/uploads/{safe_name}", "name": safe_name},
+                )
+                _metadata_store.update_embedding_status(
+                    file_id,
+                    embedding_status="completed",
+                    embedding_hash=embed_result.content_hash,
+                )
             else:
-                app.state.metadata_store.update_processing_status(
-                    file_id, extraction_status="failed", extraction_error=extraction.error,
+                _metadata_store.update_embedding_status(
+                    file_id,
+                    embedding_status="failed",
+                    embedding_error=embed_result.error,
                 )
-                result["extraction"] = "failed"
 
-        return result
+        background_tasks.add_task(_process_upload_bg)
+
+        return JSONResponse(
+            status_code=202,
+            content={
+                "file_id": file_id,
+                "name": safe_name,
+                "status": "processing",
+                "poll": f"/documents/{file_id}/status",
+            },
+        )
+
+    @app.get("/documents/{file_id}/status", dependencies=[Depends(verify_api_key)])
+    async def get_upload_status(file_id: str):
+        """Poll the processing status of an uploaded document.
+
+        Returns a per-stage breakdown so clients know exactly where the
+        pipeline is without needing to re-upload.
+        """
+        _require_ready()
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        status = app.state.metadata_store.get_processing_status(file_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail=f"No processing record for: {file_id}")
+
+        # Derive an overall status from the per-stage values.
+        stages = {
+            "extraction": status.get("extraction_status", "pending"),
+            "summary": status.get("summary_status", "pending"),
+            "embedding": status.get("embedding_status", "pending"),
+        }
+        if any(v == "failed" for v in stages.values()):
+            overall = "failed"
+        elif all(v == "completed" for v in stages.values()):
+            overall = "done"
+        else:
+            overall = "processing"
+
+        return {"file_id": file_id, "status": overall, "stages": stages}
 
     # ── Admin endpoints ────────────────────────────────────────────────────
     # All routes require Authorization: Bearer <admin_api_key>.
@@ -477,13 +572,13 @@ def create_app(
         import sys
         import uuid as _uuid
 
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
         job_id = str(_uuid.uuid4())
-        app.state._jobs[job_id] = {
-            "status": "running",
-            "error": None,
-            "started_at": datetime.utcnow().isoformat(),
-            "finished_at": None,
-        }
+        app.state.metadata_store.create_job(job_id, job_type="reindex")
+
+        _metadata_store = app.state.metadata_store
 
         async def _run_sync():
             cmds = [
@@ -501,23 +596,30 @@ def create_app(
                     _, stderr = await proc.communicate()
                     if proc.returncode != 0:
                         raise RuntimeError(stderr.decode().strip() or f"Command failed: {cmd}")
-                app.state._jobs[job_id]["status"] = "done"
+                _metadata_store.update_job(
+                    job_id, status="done", finished_at=datetime.utcnow().isoformat()
+                )
             except Exception as exc:
-                app.state._jobs[job_id]["status"] = "error"
-                app.state._jobs[job_id]["error"] = str(exc)
-            finally:
-                app.state._jobs[job_id]["finished_at"] = datetime.utcnow().isoformat()
+                _metadata_store.update_job(
+                    job_id,
+                    status="error",
+                    error=str(exc),
+                    finished_at=datetime.utcnow().isoformat(),
+                )
 
         background_tasks.add_task(_run_sync)
         return {"job_id": job_id, "status": "running"}
 
     @app.get("/admin/jobs/{job_id}", dependencies=[Depends(verify_admin_key)])
     async def admin_job_status(job_id: str):
-        """Poll the status of a reindex job."""
-        job = app.state._jobs.get(job_id)
+        """Poll the status of a reindex or upload-processing job."""
+        if not app.state.metadata_store:
+            raise HTTPException(status_code=503, detail="Server not initialized")
+
+        job = app.state.metadata_store.get_job(job_id)
         if not job:
             raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-        return {"job_id": job_id, **job}
+        return job
 
     @app.delete("/admin/errors/{file_id}", dependencies=[Depends(verify_admin_key)])
     async def admin_clear_error(file_id: str):

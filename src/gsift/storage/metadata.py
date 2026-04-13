@@ -72,21 +72,112 @@ class SQLiteMetadataStore:
         Uses try/except on OperationalError so migrations are idempotent —
         safe to run against both new and existing databases.
         """
+        import sqlalchemy as sa
         from sqlalchemy.exc import OperationalError
 
-        migrations = [
+        column_migrations = [
             "ALTER TABLE processing_status ADD COLUMN extracted_text TEXT",
             "ALTER TABLE processing_status ADD COLUMN extracted_at DATETIME",
             "ALTER TABLE processing_status ADD COLUMN perm_hash VARCHAR(64)",
             "ALTER TABLE files ADD COLUMN permissions_refreshed_at DATETIME",
         ]
         with self.engine.connect() as conn:
-            for sql in migrations:
+            for sql in column_migrations:
                 try:
-                    conn.execute(__import__("sqlalchemy").text(sql))
+                    conn.execute(sa.text(sql))
                     conn.commit()
                 except OperationalError:
                     pass  # Column already exists
+
+            # jobs table: tracks async background jobs (reindex, upload processing).
+            # CREATE TABLE IF NOT EXISTS is idempotent; no try/except needed.
+            conn.execute(sa.text("""
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY,
+                    job_type TEXT NOT NULL DEFAULT 'reindex',
+                    status TEXT NOT NULL DEFAULT 'running',
+                    error TEXT,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT
+                )
+            """))
+            conn.commit()
+
+    # ── Job store ─────────────────────────────────────────────────────────────
+
+    def create_job(self, job_id: str, job_type: str = "reindex") -> None:
+        """Insert a new job record with status='running'.
+
+        Args:
+            job_id: Unique job identifier (UUID string).
+            job_type: Type label (e.g. 'reindex', 'upload').
+        """
+        import sqlalchemy as sa
+        from datetime import timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        with self.engine.connect() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO jobs (id, job_type, status, started_at) VALUES (:id, :jt, 'running', :now)"
+                ),
+                {"id": job_id, "jt": job_type, "now": now},
+            )
+            conn.commit()
+
+    def update_job(
+        self,
+        job_id: str,
+        status: str,
+        error: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> None:
+        """Update a job's status and optional error/finish time.
+
+        Args:
+            job_id: Job identifier to update.
+            status: New status ('running', 'done', 'error').
+            error: Error message if status is 'error'.
+            finished_at: ISO timestamp when the job finished.
+        """
+        import sqlalchemy as sa
+
+        with self.engine.connect() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE jobs SET status=:s, error=:e, finished_at=:f WHERE id=:id"
+                ),
+                {"s": status, "e": error, "f": finished_at, "id": job_id},
+            )
+            conn.commit()
+
+    def get_job(self, job_id: str) -> Optional[dict]:
+        """Retrieve a job record by ID.
+
+        Args:
+            job_id: Job identifier to look up.
+
+        Returns:
+            Dict with keys status, error, started_at, finished_at, job_type.
+            None if the job_id is not found.
+        """
+        import sqlalchemy as sa
+
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT id, job_type, status, error, started_at, finished_at FROM jobs WHERE id=:id"),
+                {"id": job_id},
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "job_type": row[1],
+            "status": row[2],
+            "error": row[3],
+            "started_at": row[4],
+            "finished_at": row[5],
+        }
 
     def get_file(self, file_id: str) -> Optional[dict]:
         """Retrieve file metadata by Google Drive file ID.
@@ -354,6 +445,32 @@ class SQLiteMetadataStore:
                 query = query.filter(ProcessingStatus.summary_status == "pending")
 
             return query.all()
+
+    def get_processing_status(self, file_id: str) -> Optional[dict]:
+        """Return processing status for a single file.
+
+        Args:
+            file_id: The file ID to look up.
+
+        Returns:
+            Dict with extraction_status, summary_status, embedding_status
+            and corresponding error fields, or None if no record exists.
+        """
+        with Session(self.engine) as session:
+            ps = session.get(ProcessingStatus, file_id)
+            if ps is None:
+                return None
+            return {
+                "file_id": ps.file_id,
+                "extraction_status": ps.extraction_status,
+                "extraction_error": ps.extraction_error,
+                "summary_status": ps.summary_status,
+                "summary_error": ps.summary_error,
+                "embedding_status": ps.embedding_status,
+                "embedding_error": ps.embedding_error,
+                "last_attempt": ps.last_attempt.isoformat() if ps.last_attempt else None,
+                "attempts": ps.attempts,
+            }
 
     def update_processing_status(
         self,

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from gsift.storage.models import Base, File, Permission, ProcessingStatus
@@ -63,6 +63,9 @@ class SQLiteMetadataStore:
         Runs lightweight ADD COLUMN migrations for new columns on existing DBs.
         """
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.engine.connect() as conn:
+            conn.execute(text("PRAGMA journal_mode=WAL"))
+            conn.commit()
         Base.metadata.create_all(self.engine)
         self._migrate()
 

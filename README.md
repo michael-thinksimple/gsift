@@ -45,6 +45,16 @@ gsift serve
 > gsift auth login-index --copy-url
 > ```
 
+## Examples
+
+Ready-to-run examples are in the [`examples/`](examples/) directory:
+
+| Example | Description |
+|---------|-------------|
+| [`examples/mcp/`](examples/mcp/) | MCP config snippets for Claude Desktop, Cursor, and Windsurf |
+| [`examples/python_sdk/`](examples/python_sdk/) | Query the HTTP API directly from Python |
+| [`examples/agent_integration/`](examples/agent_integration/) | Claude and OpenAI agents with gsift as a tool |
+
 ## Docker Quick Start
 
 ```bash

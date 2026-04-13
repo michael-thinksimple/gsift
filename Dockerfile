@@ -29,6 +29,12 @@ COPY src/gsift/__init__.py src/gsift/__init__.py
 RUN pip install --upgrade pip && \
     pip install --no-cache-dir ".[server,mcp]"
 
+# Pre-download the default embedding model so cold starts are instant and
+# air-gapped deployments work without network access.
+# HF_HOME is set to a predictable path so the runtime stage can copy it.
+ENV HF_HOME=/opt/hf-home
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 2 — runtime: minimal image that only carries the venv + app source
 # ──────────────────────────────────────────────────────────────────────────────
@@ -44,6 +50,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy the populated venv from the builder stage.
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
+
+# Copy the pre-downloaded model cache from the builder stage.
+COPY --from=builder /opt/hf-home /opt/hf-home
+ENV HF_HOME=/opt/hf-home
 
 # Copy application source and packaging metadata.
 COPY src/ /app/src/

@@ -330,6 +330,18 @@ def load_config(config_path: Optional[Path] = None) -> GsiftConfig:
         else:
             config = GsiftConfig.model_validate(raw)
 
+    # If env var overrides are set but no profiles exist (e.g. Docker deployment
+    # with only env vars and no config.yaml volume mount), auto-create the default
+    # profile so the overrides below have something to apply to.
+    _env_overrides = (
+        os.environ.get("GSIFT_API_KEY"),
+        os.environ.get("GSIFT_ADMIN_API_KEY"),
+        os.environ.get("GSIFT_CORS_ORIGINS"),
+        os.environ.get("GSIFT_EMBEDDING_MODEL"),
+    )
+    if not config.profiles and any(_env_overrides):
+        config.profiles[config.default_profile] = ProfileConfig()
+
     # Apply GSIFT_EMBEDDING_MODEL env var override (takes precedence over config file).
     # This allows switching models without editing config, e.g. in CI or migrations.
     embedding_model_env = os.environ.get("GSIFT_EMBEDDING_MODEL")

@@ -68,12 +68,17 @@ def get_config_dir() -> Path:
 def get_data_dir(profile: str = "default") -> Path:
     """Get XDG data directory for a profile (~/.local/share/gsift/<profile>/).
 
+    If GSIFT_DATA_DIR is set, it overrides the XDG base directory.
+
     Args:
         profile: Profile name for data isolation.
 
     Returns:
         Path to the profile's data directory.
     """
+    base = os.environ.get("GSIFT_DATA_DIR")
+    if base:
+        return Path(base) / profile
     return Path(user_data_dir(APP_NAME)) / profile
 
 
@@ -307,8 +312,11 @@ def load_config(config_path: Optional[Path] = None) -> GsiftConfig:
 
     If the config file doesn't exist or is empty, returns default configuration.
     """
+    # GSIFT_CONFIG_FILE overrides the config file path (used in Docker deployments
+    # to point at a volume-mounted config rather than the XDG default).
     if config_path is None:
-        config_path = get_config_file()
+        config_file_env = os.environ.get("GSIFT_CONFIG_FILE")
+        config_path = Path(config_file_env) if config_file_env else get_config_file()
 
     if not config_path.exists():
         config = GsiftConfig()
@@ -341,6 +349,14 @@ def load_config(config_path: Optional[Path] = None) -> GsiftConfig:
     if gsift_admin_key_env:
         for profile in config.profiles.values():
             profile.server.admin_api_key = gsift_admin_key_env
+
+    # GSIFT_CORS_ORIGINS: comma-separated list overrides cors_origins in config.
+    # Example: GSIFT_CORS_ORIGINS="https://app.example.com,https://admin.example.com"
+    cors_origins_env = os.environ.get("GSIFT_CORS_ORIGINS")
+    if cors_origins_env:
+        origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]
+        for profile in config.profiles.values():
+            profile.server.cors_origins = origins
 
     return config
 

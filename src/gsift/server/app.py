@@ -194,6 +194,12 @@ def create_app(
             vector_store.initialize()
             embedding_service = EmbeddingService(profile_config.embedding)
 
+            try:
+                _ = embedding_service.model  # triggers SentenceTransformer load
+                _log.info("Embedding model pre-warmed")
+            except Exception as e:
+                _log.warning("Embedding model pre-warm failed (non-fatal): %s", e)
+
             app.state.metadata_store = metadata_store
             app.state.searcher = Searcher(
                 embedding_service=embedding_service,
@@ -207,6 +213,12 @@ def create_app(
             app.state.init_error = str(exc)
             # Do NOT re-raise: let uvicorn keep running so /health can report
             # the degraded state instead of showing an unformatted traceback.
+
+    @app.on_event("shutdown")
+    async def shutdown():
+        import logging as _logging
+        _log = _logging.getLogger("gsift.server")
+        _log.info("Server shutting down gracefully")
 
     def _require_ready():
         """Raise HTTP 503 with a helpful message if startup failed."""

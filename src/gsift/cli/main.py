@@ -3535,9 +3535,9 @@ def serve(
             typer.echo()
 
         if json_logs:
-            uvicorn.run(server_app, host=bind_host, port=port, log_level="info", log_config=UVICORN_JSON_LOG_CONFIG)
+            uvicorn.run(server_app, host=bind_host, port=port, log_level="info", log_config=UVICORN_JSON_LOG_CONFIG, timeout_graceful_shutdown=8)
         else:
-            uvicorn.run(server_app, host=bind_host, port=port, log_level="info")
+            uvicorn.run(server_app, host=bind_host, port=port, log_level="info", timeout_graceful_shutdown=8)
 
     except ImportError:
         error = GsiftError(
